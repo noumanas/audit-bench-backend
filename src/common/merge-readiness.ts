@@ -1,4 +1,5 @@
 import { Verdict } from '@prisma/client';
+import { isPaidPlan } from './review-limits';
 
 /** What GitHub reported about a pull request when it was reviewed. Persisted on ScanJob.prSnapshot. */
 export interface PrSnapshot {
@@ -27,6 +28,10 @@ export interface PrSnapshot {
   /** Changed files the review actually read, and how many it left out (cap, binary, unsupported language). */
   filesReviewed: number;
   filesSkipped: number;
+  /** Of filesSkipped, how many were code left out by the plan's file-count or file-size limit. Absent on older reviews. */
+  filesOverLimit?: number;
+  /** Plan slug of the account the review ran under ("free", "pro", "team", "enterprise"). Absent on older reviews. */
+  reviewPlan?: string;
   fetchedAt: string;
 }
 
@@ -97,8 +102,18 @@ export function assessMergeReadiness(pr: PrSnapshot, review: ReviewOutcome): Mer
   if (pr.mergeable === null) notes.push('GitHub was still working out whether the branch merges cleanly.');
   const minor = review.findings.medium + review.findings.low;
   if (minor > 0) notes.push(`${plural(minor, 'medium or low-severity finding')} to review.`);
-  if (pr.filesSkipped > 0) {
-    notes.push(`${plural(pr.filesSkipped, 'changed file')} not reviewed (size cap, binary or unsupported language).`);
+  if (pr.filesOverLimit === undefined) {
+    // Reviews stored before the split between plan limits and non-code files.
+    if (pr.filesSkipped > 0) {
+      notes.push(`${plural(pr.filesSkipped, 'changed file')} not reviewed (size cap, binary or unsupported language).`);
+    }
+  } else if (pr.filesOverLimit > 0) {
+    // Docs, images and deleted files aren't code to review, so they get no note.
+    notes.push(
+      isPaidPlan(pr.reviewPlan)
+        ? `${plural(pr.filesOverLimit, 'very large file')} over the review size limit not reviewed.`
+        : `${plural(pr.filesOverLimit, 'changed file')} over the free plan's review limit not reviewed.`,
+    );
   }
 
   return { status: blockers.length ? 'not_ready' : notes.length ? 'ready_with_notes' : 'ready', blockers, notes };

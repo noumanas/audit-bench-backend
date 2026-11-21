@@ -54,6 +54,32 @@ describe('deterministicChecks', () => {
     expect(checks.find((c) => c.name === 'Tests')!.status).toBe('pass');
     expect(checks.some((c) => c.name === 'Merge conflicts')).toBe(false);
   });
+
+  describe('PR size by plan', () => {
+    const big = { ...snapshot, additions: 2000, deletions: 280 };
+    const size = (pr: typeof snapshot) =>
+      deterministicChecks(pr, { findings: [], secrets: 0, changedPaths: [] }).find((c) => c.name === 'PR size')!;
+
+    it('warns on a big PR on the free plan, says what was left out, and how to get it all reviewed', () => {
+      const c = size({ ...big, reviewPlan: 'free', filesOverLimit: 12 });
+      expect(c.status).toBe('warning');
+      expect(c.explanation).toBe(
+        '2,280 lines changed, which is hard to review well. The free plan reviews up to a set number of files, so 12 files were not reviewed.',
+      );
+      expect(c.resolution).toContain('upgrade to Pro');
+    });
+
+    it.each(['pro', 'team', 'enterprise'])('never warns on a big PR on %s: it was reviewed in full', (plan) => {
+      const c = size({ ...big, reviewPlan: plan, filesOverLimit: 0 });
+      expect(c).toEqual({ name: 'PR size', status: 'pass', explanation: '2,280 lines changed, reviewed in full.' });
+    });
+
+    it('keeps the old wording for reviews stored before plans were recorded', () => {
+      const c = size(big);
+      expect(c.status).toBe('warning');
+      expect(c.resolution).toBe('Split it into smaller pull requests if you can.');
+    });
+  });
 });
 
 describe('buildSummaryBody', () => {

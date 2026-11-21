@@ -242,6 +242,12 @@ export class QuotaService {
     }
   }
 
+  /** The plan slug in force right now ("free" once a paid plan has expired). */
+  async planSlug(userId: string, db: Db = this.prisma): Promise<string> {
+    const user = await this.loadUserWithPlan(db, userId);
+    return (await this.effectivePlan(db, user)).slug;
+  }
+
   /**
    * Technical due diligence is Enterprise-only. admin/super_admin always
    * pass, same support/testing bypass as Alignment Lab.

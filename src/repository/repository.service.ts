@@ -16,6 +16,7 @@ import { buildDependencyGraph } from '../analysis/dependency-graph';
 import { findDeadCode } from '../analysis/dead-code';
 import { findDuplicates } from '../analysis/duplicate-code';
 import { scanChangedLinesForSecrets, scanSecrets, uniqueSecretCount } from '../analysis/secrets-scanner';
+import { reviewLimitsFor } from '../common/review-limits';
 import { MAX_SKIPPED_LISTED, SkippedFile, SkipReason, classifyNonAuthored } from '../analysis/generated-files';
 import { auditDependencies } from '../analysis/dependency-audit';
 import { auditLicenses } from '../analysis/license-audit';
@@ -302,8 +303,15 @@ export class RepositoryService {
     }
 
     const providerName = this.llm.resolveProvider(meta.provider);
-    const maxFileSize = this.config.get<number>('MAX_FILE_SIZE_BYTES') || 200_000;
-    const maxScanFiles = this.config.get<number>('MAX_SCAN_FILES') || 40;
+    // Paid plans review large pull requests in full; Free keeps the cost caps.
+    // The public free scan runs as a system account: always Free limits.
+    const plan = opts.isPublic ? 'free' : await this.quota.planSlug(actor.id).catch(() => 'free');
+    const limits = reviewLimitsFor(plan, {
+      maxFiles: this.config.get<number>('MAX_SCAN_FILES') || 40,
+      maxFileBytes: this.config.get<number>('MAX_FILE_SIZE_BYTES') || 200_000,
+    });
+    const maxFileSize = limits.maxFileBytes;
+    const maxScanFiles = limits.maxFiles;
 
     // The repo's auditbench.md: from the PR's own changes, else the repository snapshot.
     const scoped = await this.applyRules(
@@ -365,6 +373,8 @@ export class RepositoryService {
               ...opts.prSnapshot,
               filesReviewed: analyzable.length,
               filesSkipped: Math.max(opts.prSnapshot.changedFiles - analyzable.length, 0),
+              filesOverLimit: skipped.filter((s) => s.reason === 'file_limit' || s.reason === 'too_large').length,
+              reviewPlan: limits.plan,
             } as unknown as Prisma.InputJsonValue)
           : undefined,
       },

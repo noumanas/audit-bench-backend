@@ -95,6 +95,17 @@ describe('assessMergeReadiness', () => {
     expect(out.notes).toHaveLength(4);
   });
 
+  it("doesn't note docs or images left out, only code over the plan's limit", () => {
+    const docsOnly = assessMergeReadiness({ ...pr, filesSkipped: 3, filesOverLimit: 0, reviewPlan: 'pro' }, clean);
+    expect(docsOnly).toEqual({ status: 'ready', blockers: [], notes: [] });
+    expect(assessMergeReadiness({ ...pr, filesSkipped: 5, filesOverLimit: 4, reviewPlan: 'free' }, clean).notes).toEqual([
+      "4 changed files over the free plan's review limit not reviewed.",
+    ]);
+    expect(assessMergeReadiness({ ...pr, filesSkipped: 1, filesOverLimit: 1, reviewPlan: 'team' }, clean).notes).toEqual([
+      '1 very large file over the review size limit not reviewed.',
+    ]);
+  });
+
   it('notes checks GitHub calls unstable even when none are listed', () => {
     const out = assessMergeReadiness({ ...pr, mergeableState: 'unstable' }, clean);
     expect(out).toEqual({

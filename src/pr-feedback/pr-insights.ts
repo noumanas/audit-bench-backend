@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LineRange } from '../common/diff-ranges';
 import { MergeReadiness, PrSnapshot } from '../common/merge-readiness';
+import { isPaidPlan } from '../common/review-limits';
 
 export type CheckStatus = 'pass' | 'warning' | 'fail';
 
@@ -237,17 +238,44 @@ export function deterministicChecks(
   }
 
   const lines = pr.additions + pr.deletions;
-  checks.push(
-    lines > 1000
-      ? {
-          name: 'PR size',
-          status: 'warning',
-          explanation: `${lines.toLocaleString('en-US')} lines changed, which is hard to review well.`,
-          resolution: 'Split it into smaller pull requests if you can.',
-        }
-      : { name: 'PR size', status: 'pass', explanation: `${lines.toLocaleString('en-US')} lines changed.` },
-  );
+  checks.push(prSizeCheck(pr, lines));
   return checks;
+}
+
+/**
+ * Paid plans review large pull requests in full, so size is never a warning
+ * there: the reviewer should feel it handled the big PR, not that it gave
+ * up. Free reviews are capped, so a big PR gets the warning, with how much
+ * was left out and how to get the rest reviewed.
+ */
+function prSizeCheck(pr: PrSnapshot, lines: number): PreMergeCheck {
+  const changed = `${lines.toLocaleString('en-US')} lines changed`;
+  const overLimit = pr.filesOverLimit ?? 0;
+  if (isPaidPlan(pr.reviewPlan)) {
+    return {
+      name: 'PR size',
+      status: 'pass',
+      explanation: overLimit
+        ? `${changed}. Reviewed in full, except ${overLimit} very large file${overLimit === 1 ? '' : 's'} over the size limit.`
+        : lines > 1000
+          ? `${changed}, reviewed in full.`
+          : `${changed}.`,
+    };
+  }
+  if (lines > 1000 || overLimit) {
+    const left = overLimit
+      ? ` The free plan reviews up to a set number of files, so ${overLimit} file${overLimit === 1 ? ' was' : 's were'} not reviewed.`
+      : '';
+    return {
+      name: 'PR size',
+      status: 'warning',
+      explanation: `${changed}, which is hard to review well.${left}`,
+      resolution: pr.reviewPlan
+        ? 'Split it into smaller pull requests, or upgrade to Pro to review large pull requests in full.'
+        : 'Split it into smaller pull requests if you can.',
+    };
+  }
+  return { name: 'PR size', status: 'pass', explanation: `${changed}.` };
 }
 
 /**
