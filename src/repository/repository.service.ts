@@ -15,7 +15,7 @@ import { detectFramework } from '../analysis/framework-detector';
 import { buildDependencyGraph } from '../analysis/dependency-graph';
 import { findDeadCode } from '../analysis/dead-code';
 import { findDuplicates } from '../analysis/duplicate-code';
-import { scanSecrets, uniqueSecretCount } from '../analysis/secrets-scanner';
+import { scanChangedLinesForSecrets, scanSecrets, uniqueSecretCount } from '../analysis/secrets-scanner';
 import { MAX_SKIPPED_LISTED, SkippedFile, SkipReason, classifyNonAuthored } from '../analysis/generated-files';
 import { auditDependencies } from '../analysis/dependency-audit';
 import { auditLicenses } from '../analysis/license-audit';
@@ -337,7 +337,7 @@ export class RepositoryService {
       }
     }
 
-    const secrets = scanSecrets(analyzable);
+    const secrets = scanChangedLinesForSecrets(analyzable);
     const repoContext = `Reviewing a pull/merge request — only the lines this PR/MR actually changed are in scope for each file. ${analyzable.length} file(s) changed.`;
 
     const job = await this.gateAndCreateJob(

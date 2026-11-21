@@ -5,7 +5,7 @@ import { AuditCacheService, CachedAuditResult, cacheExtraKey } from './cache.ser
 import { auditResultSchema } from '../common/finding.schema';
 import { AuditResult, LlmProviderName, TokenUsage, ZERO_USAGE, addUsage } from '../common/types';
 import { verdictForSeverities, worstVerdict } from '../common/verdict';
-import { LineRange } from '../common/diff-ranges';
+import { LineRange, overlapsAny } from '../common/diff-ranges';
 import { withoutSourceCode } from './stage1/types';
 import { runStage1 } from './stage1/run-stage1';
 import { stage1ToFindings } from './stage1/to-findings';
@@ -119,7 +119,15 @@ export class PipelineService {
     const thresholds = input.thresholds ?? DEFAULT_THRESHOLDS;
     const fullStage1 = await runStage1(input.code, input.filename, thresholds);
     const stage1 = input.changedLineRanges ? filterStage1ToRanges(fullStage1, input.changedLineRanges) : fullStage1;
-    const baseFindings = keep(stage1ToFindings(stage1, thresholds));
+    // filterStage1ToRanges keeps every function (Stage 2 needs them for
+    // context), so complexity findings must be scoped here: a PR shouldn't be
+    // told to refactor a function it never touched.
+    const ranges = input.changedLineRanges;
+    const baseFindings = keep(
+      stage1ToFindings(stage1, thresholds).filter(
+        (f) => !ranges?.length || f.line == null || overlapsAny(f.line, f.endLine ?? f.line, ranges),
+      ),
+    );
 
     let result: CachedAuditResult;
     let usage: TokenUsage = ZERO_USAGE;

@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from 'crypto';
 import { ScannedFile, SecretFinding } from './types';
+import { overlapsAny } from '../common/diff-ranges';
 
 /**
  * `value` picks the capture group holding the secret itself (default: the
@@ -41,9 +42,15 @@ const RULES: { name: string; pattern: RegExp; value?: number }[] = [
 
 const SKIP_PATTERNS = [/process\.env/, /import\.meta\.env/, /\$\{/, /os\.environ/];
 
-/** Values that are clearly not a real credential: templates, placeholders, references. */
+/** Values that are clearly not a real credential: templates, placeholders, references, test fixtures. */
 const PLACEHOLDER =
-  /^(\$\(|\$\{|<|\{\{|%|\[|your[-_ ]|change[-_ ]?me|xxx|\*+$|example|placeholder|todo|null|none|true|false|dummy|test$|password$|secret$|@Microsoft\.KeyVault)/i;
+  /^(\$\(|\$\{|<|\{\{|%|\[|your[-_ ]|change[-_ ]?me|xxx|\*+$|example|placeholder|todo|null|none|true|false|dummy|(test|fake|mock|sample|stub)([-_ ]|$)|password$|secret$|@Microsoft\.KeyVault)/i;
+
+/**
+ * An all-caps name with no digits ("SECRETVALUE", "MY_API_KEY") is a stand-in
+ * or a variable name, not a credential: real keys mix case or carry digits.
+ */
+const IDENTIFIER_NAME = /^[A-Z][A-Z_]*$/;
 
 export function scanSecrets(files: ScannedFile[]): SecretFinding[] {
   const findings: SecretFinding[] = [];
@@ -60,7 +67,7 @@ export function scanSecrets(files: ScannedFile[]): SecretFinding[] {
         const match = rule.pattern.exec(line);
         if (!match) continue;
         const secret = match[rule.value ?? 0] ?? match[0];
-        if (PLACEHOLDER.test(secret.trim())) continue;
+        if (PLACEHOLDER.test(secret.trim()) || IDENTIFIER_NAME.test(secret.trim())) continue;
         findings.push({
           path: file.path,
           line: idx + 1,
@@ -75,6 +82,17 @@ export function scanSecrets(files: ScannedFile[]): SecretFinding[] {
   }
 
   return findings.slice(0, 200);
+}
+
+/**
+ * For a PR/MR review: only secrets on the lines the change touched (each
+ * file's `changedRanges`). A credential-looking line that was already in the
+ * file isn't "added in the changed code" and isn't this author's to fix. A
+ * file without ranges (no patch from the host) is scanned whole.
+ */
+export function scanChangedLinesForSecrets(files: ScannedFile[]): SecretFinding[] {
+  const ranges = new Map(files.map((f) => [f.path, f.changedRanges]));
+  return scanSecrets(files).filter((s) => overlapsAny(s.line, s.line, ranges.get(s.path)));
 }
 
 /** How many different secrets the findings are: the same key pasted in five files counts once. */

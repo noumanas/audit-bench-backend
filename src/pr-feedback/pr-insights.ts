@@ -101,7 +101,7 @@ Return ONLY a JSON object with this shape:
 {
   "walkthrough": "2-4 plain sentences: what this PR changes and why, for someone about to review it",
   "files": [{ "path": "<changed file path>", "summary": "one short sentence on what changed in it" }],
-  "mergeRisk": { "level": "minimal" | "low" | "medium" | "high", "explanation": "1-2 sentences on what could break if merged, weighing the findings above" },
+  "mergeRisk": { "level": "minimal" | "low" | "medium" | "high", "explanation": "1-2 sentences on what could break if merged, weighing the findings above" } — base it on the findings and concrete defects in the changed code. A trade-off the description says is deliberate (and explains) is the author's decision, not a risk: don't list it unless the code doesn't do what the description says. Don't speculate about code outside the changed lines,
   "checks": [
     { "name": "Title check", "status": "pass" | "warning" | "fail", "explanation": "...", "resolution": "what to change, or null" } — "warning" only when the title doesn't say what the change is about. Words like "WIP", "draft" or "do not merge" are the author's own signal about the merge, not a problem with the title: don't flag them,
     { "name": "Description check", ... } — "warning" only when the description is empty or doesn't say what the change does. Don't ask for a testing section, a template, screenshots or a particular format,

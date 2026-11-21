@@ -211,10 +211,16 @@ export function buildSummaryBody(feedback: PrFeedback, opts: { posted?: number; 
     );
   }
 
-  lines.push(
-    '💬 Reply to any inline comment and Audit Bench Ai will recheck that code and answer in the thread. Mention `@auditbench` in the conversation to ask about the whole PR.',
-  );
-  if (feedback.scanUrl) lines.push('', `🛠️ [Open the full report and fix with AI](${feedback.scanUrl})`);
+  // Replies and mentions only reach Audit Bench Ai through the GitHub App (or a
+  // repo webhook). A review posted through someone's account on another
+  // team's repo can't hear them, so don't promise an answer that never comes.
+  if (!feedback.viaUserAccount) {
+    lines.push(
+      '💬 Reply to any inline comment and Audit Bench Ai will recheck that code and answer in the thread. Mention `@auditbench` in the conversation to ask about the whole PR.',
+      '',
+    );
+  }
+  if (feedback.scanUrl) lines.push(`🛠️ [Open the full report and fix with AI](${feedback.scanUrl})`);
   lines.push(
     '',
     'Thanks for using [Audit Bench Ai](https://auditbenchai.com/?utm_source=pr_review&utm_medium=comment)! Free pull request reviews for open source: paste any public PR at [auditbenchai.com/scan](https://auditbenchai.com/scan?utm_source=pr_review&utm_medium=comment).',

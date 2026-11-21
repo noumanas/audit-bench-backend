@@ -173,6 +173,31 @@ describe('PipelineService — Stage 1 → AI escalation', () => {
     expect(llm.completeStructured).not.toHaveBeenCalled();
   });
 
+  // From a real review: a PR that added 3 lines to server/task_llm.go was told
+  // to refactor two big functions hundreds of lines away that it never touched.
+  it('in a PR review, only reports complexity for functions the change touched', async () => {
+    const fn = (name: string, startLine: number, endLine: number) => ({
+      name,
+      startLine,
+      endLine,
+      code: '',
+      complexity: 80,
+      maxNesting: 0,
+      callsInFile: [],
+    });
+    (runStage1Module.runStage1 as jest.Mock).mockResolvedValue(
+      makeStage1({ functions: [fn('completeTaskLLM', 355, 431), fn('agentsForTask', 790, 850)] }),
+    );
+    const { result } = await pipeline.run({
+      filename: 'server/task_llm.go',
+      code: 'x',
+      provider: 'openai',
+      changedLineRanges: [{ start: 807, end: 813 }],
+      localOnly: true,
+    });
+    expect(result.findings.map((f) => f.title)).toEqual(['Very large number of branches in agentsForTask()']);
+  });
+
   it('escalates to a real AI call when Stage 1 flags something risky', async () => {
     (runStage1Module.runStage1 as jest.Mock).mockResolvedValue(makeStage1({ clean: false }));
     llm.completeStructured.mockResolvedValue({

@@ -125,6 +125,14 @@ describe('buildSummaryBody', () => {
     expect(body.trim().split('\n').pop()).toMatch(/^<sub>Reviewed by \[Audit Bench Ai\]/);
   });
 
+  it('only promises answers to replies and mentions when the GitHub App can hear them', () => {
+    expect(buildSummaryBody(base, { posted: 1 })).toContain('Mention `@auditbench`');
+    const viaAccount = buildSummaryBody({ ...base, viaUserAccount: { host: 'github' } }, { posted: 1 });
+    expect(viaAccount).not.toContain('@auditbench');
+    expect(viaAccount).not.toContain('Reply to any inline comment');
+    expect(viaAccount).toContain('Install the Audit Bench Ai GitHub App');
+  });
+
   it('celebrates a clean review and lists blockers when there is no checks table', () => {
     const body = buildSummaryBody(
       {

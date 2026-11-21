@@ -1,4 +1,4 @@
-import { maskSecret, scanSecrets, uniqueSecretCount } from './secrets-scanner';
+import { maskSecret, scanChangedLinesForSecrets, scanSecrets, uniqueSecretCount } from './secrets-scanner';
 
 describe('secret masking', () => {
   it('keeps only the start and end of a found secret', () => {
@@ -43,5 +43,32 @@ describe('secret grouping and config files', () => {
     expect(found).toHaveLength(1);
     expect(found[0].rule).toBe('Database Connection String Password');
     expect(found[0].snippet).not.toContain('S3cr3t!Pass');
+  });
+
+  // From a real false positive: two fixture values in a Python test file failed a PR's Secrets check.
+  it('skips test fixtures and all-caps stand-ins, but still finds real-looking values', () => {
+    const found = scanSecrets([
+      {
+        path: 'tests/test_x_envelope.py',
+        content: [
+          `path.write_bytes(b'{"schema": "x", "secret": "SECRETVALUE"' + b"\\xff\\xfe" + b"}")`,
+          'config = {"AUTH_TOKEN": "test-token", "CT0": "test-ct0", "XQUIK_API_KEY": "test-key", **config}',
+          '{"api_key": "fake_key_123"}',
+          '{"client_secret": "MY_CLIENT_SECRET"}',
+          '{"api_key": "q8Zr2LmP0vXk7Tn4"}',
+        ].join('\n'),
+      },
+    ]);
+    expect(found.map((f) => f.line)).toEqual([5]);
+  });
+
+  // From the same PR: the flagged lines were already in the file, far from the lines the PR changed.
+  it('in a PR review, reports only secrets on the changed lines', () => {
+    const line = '{"client_secret": "q8Zr2LmP0vXk7Tn4"}';
+    const content = Array.from({ length: 30 }, (_, i) => (i === 4 || i === 24 ? line : 'pass')).join('\n');
+    const file = { path: 'conf.json', content };
+    expect(scanChangedLinesForSecrets([{ ...file, changedRanges: [{ start: 20, end: 26 }] }]).map((f) => f.line)).toEqual([25]);
+    expect(scanChangedLinesForSecrets([{ ...file, changedRanges: [{ start: 10, end: 12 }] }])).toEqual([]);
+    expect(scanChangedLinesForSecrets([file]).map((f) => f.line)).toEqual([5, 25]);
   });
 });
