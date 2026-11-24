@@ -6,6 +6,8 @@ export interface ScannedFile {
   content: string;
   /** Set for a PR/MR review — scopes the audit to just these changed lines. */
   changedRanges?: LineRange[];
+  /** PR/MR reviews: the exact lines the change added (no context lines). Absent when the host gave no patch. */
+  addedLines?: number[];
   /** PR/MR reviews: where the rest of the repo uses what this file's changes touch (see related-context.ts). */
   relatedContext?: string;
 }

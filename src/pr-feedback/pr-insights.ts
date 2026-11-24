@@ -122,6 +122,8 @@ export function deterministicChecks(
   review: {
     findings: Array<{ severity: string; path?: string; line?: number | null }>;
     secrets: number;
+    /** Known vulnerabilities in dependency versions the PR adds; undefined when it touched no dependency file. */
+    dependencies?: Array<{ package: string; severity: string; range: string }>;
     changedPaths: string[];
   },
 ): PreMergeCheck[] {
@@ -188,6 +190,7 @@ export function deterministicChecks(
         }
       : { name: 'Secrets', status: 'pass', explanation: 'No keys, passwords or tokens in the changed code.' },
   );
+  if (review.dependencies) checks.push(dependencyCheck(review.dependencies));
 
   const where = (sev: string) =>
     review.findings
@@ -240,6 +243,44 @@ export function deterministicChecks(
   const lines = pr.additions + pr.deletions;
   checks.push(prSizeCheck(pr, lines));
   return checks;
+}
+
+const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low', 'unknown'];
+
+/**
+ * Only for a PR that changed a dependency file: known vulnerabilities in the
+ * versions it adds or upgrades (from OSV.dev). Critical or high fails the
+ * check; anything lower is a warning.
+ */
+function dependencyCheck(vulns: Array<{ package: string; severity: string; range: string }>): PreMergeCheck {
+  if (!vulns.length) {
+    return {
+      name: 'Dependencies',
+      status: 'pass',
+      explanation: 'No known vulnerabilities in the dependency versions this PR adds or upgrades.',
+    };
+  }
+  const rank = (s: string) => {
+    const i = SEVERITY_ORDER.indexOf(s);
+    return i < 0 ? SEVERITY_ORDER.length : i;
+  };
+  // One line per package version, at its worst advisory.
+  const worst = new Map<string, string>();
+  for (const v of vulns) {
+    const key = `${v.package}${v.range ? ` ${v.range}` : ''}`;
+    const prev = worst.get(key);
+    if (!prev || rank(v.severity) < rank(prev)) worst.set(key, v.severity);
+  }
+  const sorted = [...worst.entries()].sort((a, b) => rank(a[1]) - rank(b[1]));
+  const serious = sorted.some(([, sev]) => sev === 'critical' || sev === 'high');
+  const n = vulns.length;
+  return {
+    name: 'Dependencies',
+    status: serious ? 'fail' : 'warning',
+    explanation: `${n} known vulnerabilit${n === 1 ? 'y' : 'ies'} in dependencies this PR adds or upgrades.`,
+    resolution: 'Upgrade to a patched version. The advisories are listed in the full report.',
+    files: sorted.slice(0, 5).map(([pkg, sev]) => `${pkg} (${sev})`),
+  };
 }
 
 /**

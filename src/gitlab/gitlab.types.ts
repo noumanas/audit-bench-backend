@@ -25,6 +25,7 @@ export interface GitlabMrFile {
   path: string;
   content: string;
   changedRanges: LineRange[];
+  addedLines?: number[];
   status: 'added' | 'modified' | 'renamed';
 }
 

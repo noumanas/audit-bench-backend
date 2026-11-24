@@ -4,7 +4,7 @@ import * as crypto from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { GitlabMrDetails, GitlabMrFile, GitlabMrSummary, GitlabProjectSummary } from './gitlab.types';
-import { parseChangedRanges } from '../common/diff-ranges';
+import { parseAddedLines, parseChangedRanges } from '../common/diff-ranges';
 import { PrFeedbackService } from '../pr-feedback/pr-feedback.service';
 import {
   PrContext,
@@ -260,6 +260,7 @@ export class GitlabService implements OnModuleInit, PrPublisher {
         path: c.new_path,
         content,
         changedRanges: parseChangedRanges(c.diff),
+        addedLines: parseAddedLines(c.diff),
         status: c.new_file ? 'added' : c.renamed_file ? 'renamed' : 'modified',
       });
     }

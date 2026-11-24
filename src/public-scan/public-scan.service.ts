@@ -20,8 +20,8 @@ import { aggregateRisk } from '../repository/risk-aggregation';
 import { mapGithubContributorStats } from '../github/github.service';
 import { WorkspaceActor, canViewResource } from '../common/workspace-scope';
 import { repoApiPath, parseGithubPrUrl, parseGithubRepoUrl } from '../common/github-url';
-import { parseChangedRanges } from '../common/diff-ranges';
-import { ANALYZABLE_EXTENSIONS } from '../common/language';
+import { parseAddedLines, parseChangedRanges } from '../common/diff-ranges';
+import { isReviewablePath } from '../common/language';
 import { ScannedFile } from '../analysis/types';
 import { PrSnapshot, readinessForScan } from '../common/merge-readiness';
 import { GithubPull, fetchCiChecks, refetchIfMergeabilityPending, toPrSnapshot } from '../common/github-pr-snapshot';
@@ -333,7 +333,7 @@ export class PublicScanService {
         (f) =>
           f.status !== 'removed' &&
           f.patch &&
-          ANALYZABLE_EXTENSIONS.has(f.filename.split('.').pop()?.toLowerCase() ?? ''),
+          isReviewablePath(f.filename),
       )
       .slice(0, MAX_PR_FILES);
 
@@ -349,7 +349,12 @@ export class PublicScanService {
         if (!res.ok) return;
         const content = await res.text();
         if (content.length > MAX_PR_FILE_BYTES) return;
-        files.push({ path: f.filename, content, changedRanges: parseChangedRanges(f.patch!) });
+        files.push({
+          path: f.filename,
+          content,
+          changedRanges: parseChangedRanges(f.patch!),
+          addedLines: parseAddedLines(f.patch!),
+        });
       }),
     );
     files.sort((a, b) => a.path.localeCompare(b.path));

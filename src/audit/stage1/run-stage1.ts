@@ -7,6 +7,7 @@ import { runSemgrep } from './semgrep-check';
 import { selectRiskyFunctions } from './risk-scorer';
 import { runPythonCheck } from './python-check';
 import { runPatternCheck } from './pattern-check';
+import { runIacCheck } from './iac-check';
 import { splitBlockFunctions } from './block-splitter';
 import { DEFAULT_THRESHOLDS, ReviewThresholds } from '../../common/review-thresholds';
 
@@ -28,7 +29,8 @@ export async function runStage1(
 
   const lint = isCode ? runEslint(code, filename) : [];
   const python = isPython ? runPythonCheck(code, filename) : [];
-  const patterns = runPatternCheck(code, filename);
+  // Code patterns for languages without a linter, plus Dockerfile / Kubernetes / Terraform rules.
+  const patterns = [...runPatternCheck(code, filename), ...runIacCheck(code, filename)];
   const tsDiagnostics = runTypeScriptCheck(code, filename);
   const { formatted, skipped: formattingSkipped } = await checkFormatting(code, filename);
   const semgrep = await runSemgrep(code, filename);

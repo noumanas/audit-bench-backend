@@ -88,7 +88,7 @@ export function stage1ToFindings(stage1: Stage1Result, thresholds: ReviewThresho
   for (const p of stage1.patterns ?? []) {
     findings.push({
       severity: p.severity === 'error' ? 'high' : 'medium',
-      category: p.ruleId.startsWith('errors/') ? 'Logic' : 'Security',
+      category: p.ruleId.startsWith('errors/') ? 'Logic' : 'Security', // iac/ rules are exposures: Security
       title: p.title,
       line: p.line || null,
       description: p.message,

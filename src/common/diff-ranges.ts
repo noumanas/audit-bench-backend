@@ -24,6 +24,27 @@ export function parseChangedRanges(patch: string): LineRange[] {
   return ranges;
 }
 
+/**
+ * The exact lines a patch adds, in the new file's numbering. Hunk ranges
+ * (above) also cover a few unchanged context lines; use this when "what did
+ * this PR add" has to be precise, e.g. which dependency versions it brings in.
+ */
+export function parseAddedLines(patch: string): number[] {
+  const added: number[] = [];
+  let next = 0;
+  for (const line of patch.split('\n')) {
+    const m = HUNK_HEADER.exec(line);
+    if (m) {
+      next = parseInt(m[1], 10);
+      continue;
+    }
+    if (!next || line.startsWith('\\')) continue; // before the first hunk, or "\ No newline at end of file"
+    if (line.startsWith('+')) added.push(next++);
+    else if (!line.startsWith('-')) next++;
+  }
+  return added;
+}
+
 /** No ranges provided means "don't filter" (a normal, non-diff-scoped audit). */
 export function overlapsAny(start: number, end: number, ranges: LineRange[] | undefined): boolean {
   if (!ranges || ranges.length === 0) return true;

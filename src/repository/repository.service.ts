@@ -9,7 +9,7 @@ import { PipelineService } from '../audit/pipeline.service';
 import { AuditCacheService, cacheExtraKey } from '../audit/cache.service';
 import { runStage1 } from '../audit/stage1/run-stage1';
 import { filterStage1ToRanges } from '../audit/stage1/filter-to-ranges';
-import { detectLanguage, ANALYZABLE_EXTENSIONS } from '../common/language';
+import { detectLanguage, isReviewablePath } from '../common/language';
 import { extractZip } from '../analysis/file-walker';
 import { detectFramework } from '../analysis/framework-detector';
 import { buildDependencyGraph } from '../analysis/dependency-graph';
@@ -18,7 +18,7 @@ import { findDuplicates } from '../analysis/duplicate-code';
 import { scanChangedLinesForSecrets, scanSecrets, uniqueSecretCount } from '../analysis/secrets-scanner';
 import { reviewLimitsFor } from '../common/review-limits';
 import { MAX_SKIPPED_LISTED, SkippedFile, SkipReason, classifyNonAuthored } from '../analysis/generated-files';
-import { auditDependencies } from '../analysis/dependency-audit';
+import { auditChangedDependencies, auditDependencies, DependencyVulnerability } from '../analysis/dependency-audit';
 import { auditLicenses } from '../analysis/license-audit';
 import { estimateTestCoverage } from '../analysis/test-coverage';
 import {
@@ -74,8 +74,7 @@ const DATA_FILE = /\.(json|ya?ml|prisma|sql)$/i;
 function selectFilesToAnalyze(files: ScannedFile[], max: number): { selected: ScannedFile[]; skipped: SkippedFile[] } {
   const skipped: SkippedFile[] = [];
   const analyzable = files.filter((f) => {
-    const ext = f.path.split('.').pop()?.toLowerCase();
-    const ok = Boolean(ext && ANALYZABLE_EXTENSIONS.has(ext));
+    const ok = isReviewablePath(f.path);
     if (!ok) skipped.push({ path: f.path, reason: 'not_source' });
     return ok;
   });
@@ -327,8 +326,7 @@ export class RepositoryService {
     for (const f of files) if (!kept.has(f.path)) skipped.push({ path: f.path, reason: 'ignored_by_rule' });
     const { authored } = partitionAuthored(scoped.files, skipped);
     const analyzable = authored.filter((f) => {
-      const ext = f.path.split('.').pop()?.toLowerCase();
-      if (!ext || !ANALYZABLE_EXTENSIONS.has(ext)) skipped.push({ path: f.path, reason: 'not_source' });
+      if (!isReviewablePath(f.path)) skipped.push({ path: f.path, reason: 'not_source' });
       else if (f.content.length > maxFileSize) skipped.push({ path: f.path, reason: 'too_large' });
       else return true;
       return false;
@@ -346,6 +344,8 @@ export class RepositoryService {
     }
 
     const secrets = scanChangedLinesForSecrets(analyzable);
+    // From all changed files, not just `analyzable`: lockfiles count as generated and are often too big to review.
+    const dependencyVulnerabilities = await auditChangedDependencies(files).catch(() => null);
     const repoContext = `Reviewing a pull/merge request — only the lines this PR/MR actually changed are in scope for each file. ${analyzable.length} file(s) changed.`;
 
     const job = await this.gateAndCreateJob(
@@ -362,6 +362,9 @@ export class RepositoryService {
         ) as unknown as Prisma.InputJsonValue,
         fileCount: analyzable.length,
         secrets: secrets as unknown as Prisma.InputJsonValue,
+        ...(dependencyVulnerabilities
+          ? { dependencyVulnerabilities: dependencyVulnerabilities as unknown as Prisma.InputJsonValue }
+          : {}),
         skippedFiles: skippedSummary(skipped),
         localOnly: opts.localOnly,
         isPublic: opts.isPublic,
@@ -720,6 +723,9 @@ export class RepositoryService {
       ? deterministicChecks(snapshot, {
           findings,
           secrets: Array.isArray(job.secrets) ? job.secrets.length : 0,
+          dependencies: Array.isArray(job.dependencyVulnerabilities)
+            ? (job.dependencyVulnerabilities as unknown as DependencyVulnerability[])
+            : undefined,
           changedPaths: Object.keys((job.changedRanges ?? {}) as object),
         })
       : undefined;

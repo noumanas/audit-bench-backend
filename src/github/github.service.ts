@@ -5,7 +5,7 @@ import * as crypto from 'crypto';
 import pLimit = require('p-limit');
 import { PrismaService } from '../prisma/prisma.service';
 import { GithubPrDetails, GithubPrFile, GithubPrSummary, GithubRepoSummary } from './github.types';
-import { parseChangedRanges } from '../common/diff-ranges';
+import { parseAddedLines, parseChangedRanges } from '../common/diff-ranges';
 import { PrFeedbackService } from '../pr-feedback/pr-feedback.service';
 import {
   PrContext,
@@ -340,7 +340,13 @@ export class GithubService implements OnModuleInit, PrPublisher {
           limit(async (): Promise<GithubPrFile | null> => {
             const content = await this.fetchFileContent(token, owner, repo, f.filename, headSha);
             if (content === null) return null;
-            return { path: f.filename, content, changedRanges: parseChangedRanges(f.patch), status: f.status };
+            return {
+              path: f.filename,
+              content,
+              changedRanges: parseChangedRanges(f.patch),
+              addedLines: parseAddedLines(f.patch),
+              status: f.status,
+            };
           }),
         ),
     );
