@@ -10,13 +10,17 @@ exports.AnalyticsModule = void 0;
 const common_1 = require("@nestjs/common");
 const analytics_controller_1 = require("./analytics.controller");
 const analytics_service_1 = require("./analytics.service");
+const dora_service_1 = require("./dora.service");
+const github_module_1 = require("../github/github.module");
+const quota_module_1 = require("../quota/quota.module");
 let AnalyticsModule = class AnalyticsModule {
 };
 exports.AnalyticsModule = AnalyticsModule;
 exports.AnalyticsModule = AnalyticsModule = __decorate([
     (0, common_1.Module)({
+        imports: [github_module_1.GithubModule, quota_module_1.QuotaModule],
         controllers: [analytics_controller_1.AnalyticsController],
-        providers: [analytics_service_1.AnalyticsService],
+        providers: [analytics_service_1.AnalyticsService, dora_service_1.DoraService],
     })
 ], AnalyticsModule);
 //# sourceMappingURL=analytics.module.js.map

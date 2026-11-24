@@ -29,6 +29,7 @@ const dependency_graph_1 = require("../analysis/dependency-graph");
 const dead_code_1 = require("../analysis/dead-code");
 const duplicate_code_1 = require("../analysis/duplicate-code");
 const secrets_scanner_1 = require("../analysis/secrets-scanner");
+const review_limits_1 = require("../common/review-limits");
 const generated_files_1 = require("../analysis/generated-files");
 const dependency_audit_1 = require("../analysis/dependency-audit");
 const license_audit_1 = require("../analysis/license-audit");
@@ -54,8 +55,7 @@ const DATA_FILE = /\.(json|ya?ml|prisma|sql)$/i;
 function selectFilesToAnalyze(files, max) {
     const skipped = [];
     const analyzable = files.filter((f) => {
-        const ext = f.path.split('.').pop()?.toLowerCase();
-        const ok = Boolean(ext && language_1.ANALYZABLE_EXTENSIONS.has(ext));
+        const ok = (0, language_1.isReviewablePath)(f.path);
         if (!ok)
             skipped.push({ path: f.path, reason: 'not_source' });
         return ok;
@@ -177,8 +177,13 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             await this.quota.assertCanScanNewRepository(actor.id, (0, repo_key_1.deriveRepoKey)({ sourceName: meta.sourceName, prContext: meta.prContext }));
         }
         const providerName = this.llm.resolveProvider(meta.provider);
-        const maxFileSize = this.config.get('MAX_FILE_SIZE_BYTES') || 200_000;
-        const maxScanFiles = this.config.get('MAX_SCAN_FILES') || 40;
+        const plan = opts.isPublic ? 'free' : await this.quota.planSlug(actor.id).catch(() => 'free');
+        const limits = (0, review_limits_1.reviewLimitsFor)(plan, {
+            maxFiles: this.config.get('MAX_SCAN_FILES') || 40,
+            maxFileBytes: this.config.get('MAX_FILE_SIZE_BYTES') || 200_000,
+        });
+        const maxFileSize = limits.maxFileBytes;
+        const maxScanFiles = limits.maxFiles;
         const scoped = await this.applyRules(actor, meta.sourceName, meta.sourceType, files, (0, review_rules_service_1.repoRulesFile)(files) ?? (0, review_rules_service_1.repoRulesFile)(opts.repoFiles ?? []));
         const rules = scoped.rules;
         const skipped = [];
@@ -188,8 +193,7 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
                 skipped.push({ path: f.path, reason: 'ignored_by_rule' });
         const { authored } = partitionAuthored(scoped.files, skipped);
         const analyzable = authored.filter((f) => {
-            const ext = f.path.split('.').pop()?.toLowerCase();
-            if (!ext || !language_1.ANALYZABLE_EXTENSIONS.has(ext))
+            if (!(0, language_1.isReviewablePath)(f.path))
                 skipped.push({ path: f.path, reason: 'not_source' });
             else if (f.content.length > maxFileSize)
                 skipped.push({ path: f.path, reason: 'too_large' });
@@ -206,7 +210,8 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
                 f.relatedContext = context.join('\n\n') || undefined;
             }
         }
-        const secrets = (0, secrets_scanner_1.scanSecrets)(analyzable);
+        const secrets = (0, secrets_scanner_1.scanChangedLinesForSecrets)(analyzable);
+        const dependencyVulnerabilities = await (0, dependency_audit_1.auditChangedDependencies)(files).catch(() => null);
         const repoContext = `Reviewing a pull/merge request — only the lines this PR/MR actually changed are in scope for each file. ${analyzable.length} file(s) changed.`;
         const job = await this.gateAndCreateJob(actor, analyzable, providerName, {
             sourceName: meta.sourceName,
@@ -216,6 +221,9 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             changedRanges: Object.fromEntries(analyzable.filter((f) => f.changedRanges).map((f) => [f.path, f.changedRanges])),
             fileCount: analyzable.length,
             secrets: secrets,
+            ...(dependencyVulnerabilities
+                ? { dependencyVulnerabilities: dependencyVulnerabilities }
+                : {}),
             skippedFiles: skippedSummary(skipped),
             localOnly: opts.localOnly,
             isPublic: opts.isPublic,
@@ -226,6 +234,8 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
                     ...opts.prSnapshot,
                     filesReviewed: analyzable.length,
                     filesSkipped: Math.max(opts.prSnapshot.changedFiles - analyzable.length, 0),
+                    filesOverLimit: skipped.filter((s) => s.reason === 'file_limit' || s.reason === 'too_large').length,
+                    reviewPlan: limits.plan,
                 }
                 : undefined,
         }, rules);
@@ -479,6 +489,9 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             ? (0, pr_insights_1.deterministicChecks)(snapshot, {
                 findings,
                 secrets: Array.isArray(job.secrets) ? job.secrets.length : 0,
+                dependencies: Array.isArray(job.dependencyVulnerabilities)
+                    ? job.dependencyVulnerabilities
+                    : undefined,
                 changedPaths: Object.keys((job.changedRanges ?? {})),
             })
             : undefined;

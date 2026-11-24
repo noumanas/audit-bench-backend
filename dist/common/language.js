@@ -1,7 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ANALYZABLE_EXTENSIONS = void 0;
+exports.fileTypeKey = fileTypeKey;
 exports.detectLanguage = detectLanguage;
+exports.isReviewablePath = isReviewablePath;
 const EXTENSION_MAP = {
     ts: 'TypeScript',
     tsx: 'TypeScript (React)',
@@ -31,12 +33,22 @@ const EXTENSION_MAP = {
     yml: 'YAML',
     yaml: 'YAML',
     json: 'JSON',
+    tf: 'Terraform',
+    tfvars: 'Terraform variables',
+    dockerfile: 'Dockerfile',
 };
+function fileTypeKey(path) {
+    const base = (path.split('/').pop() ?? '').toLowerCase();
+    if (base === 'dockerfile' || base.startsWith('dockerfile.') || base.endsWith('.dockerfile'))
+        return 'dockerfile';
+    const dot = base.lastIndexOf('.');
+    return dot > 0 ? base.slice(dot + 1) : '';
+}
 function detectLanguage(filename) {
-    const ext = filename.split('.').pop()?.toLowerCase();
-    if (!ext)
-        return undefined;
-    return EXTENSION_MAP[ext];
+    return EXTENSION_MAP[fileTypeKey(filename)];
+}
+function isReviewablePath(path) {
+    return exports.ANALYZABLE_EXTENSIONS.has(fileTypeKey(path));
 }
 exports.ANALYZABLE_EXTENSIONS = new Set(Object.keys(EXTENSION_MAP));
 //# sourceMappingURL=language.js.map

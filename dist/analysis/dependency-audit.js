@@ -1,11 +1,15 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.auditDependencies = auditDependencies;
+exports.touchesDependencyFiles = touchesDependencyFiles;
+exports.packagesAddedByChange = packagesAddedByChange;
+exports.auditChangedDependencies = auditChangedDependencies;
 const child_process_1 = require("child_process");
 const promises_1 = require("fs/promises");
 const os_1 = require("os");
 const path = require("path");
 const pLimit = require("p-limit");
+const diff_ranges_1 = require("../common/diff-ranges");
 async function auditDependencies(files) {
     const [npm, python] = await Promise.all([auditNpmDependencies(files), auditPythonDependencies(files)]);
     return [...npm, ...python].slice(0, 50);
@@ -73,14 +77,23 @@ async function auditPythonDependencies(files) {
     }
     if (packages.length === 0)
         return [];
+    return queryOsv(packages.map((p) => ({ ...p, ecosystem: 'PyPI' })));
+}
+function osvSeverity(detail) {
+    const label = String(detail?.database_specific?.severity ?? '').toLowerCase();
+    return label === 'moderate' ? 'medium' : label || 'unknown';
+}
+async function queryOsv(packages) {
     const capped = packages.slice(0, 50);
+    if (capped.length === 0)
+        return [];
     let batchResults;
     try {
         const res = await fetchWithTimeout(`${OSV_API}/querybatch`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                queries: capped.map((p) => ({ package: { name: p.name, ecosystem: 'PyPI' }, version: p.version })),
+                queries: capped.map((p) => ({ package: { name: p.name, ecosystem: p.ecosystem }, version: p.version })),
             }),
         }, 10_000);
         if (!res.ok)
@@ -92,11 +105,10 @@ async function auditPythonDependencies(files) {
     }
     const idToPackages = new Map();
     for (let i = 0; i < capped.length; i++) {
-        const vulns = batchResults?.results?.[i]?.vulns || [];
-        for (const v of vulns) {
+        for (const v of batchResults?.results?.[i]?.vulns || []) {
             if (!idToPackages.has(v.id))
                 idToPackages.set(v.id, new Set());
-            idToPackages.get(v.id).add(capped[i].name);
+            idToPackages.get(v.id).add(i);
         }
     }
     const ids = [...idToPackages.keys()].slice(0, 40);
@@ -106,9 +118,7 @@ async function auditPythonDependencies(files) {
     const details = await Promise.all(ids.map((id) => limit(async () => {
         try {
             const res = await fetchWithTimeout(`${OSV_API}/vulns/${id}`, {}, 10_000);
-            if (!res.ok)
-                return null;
-            return await res.json();
+            return res.ok ? await res.json() : null;
         }
         catch {
             return null;
@@ -118,19 +128,81 @@ async function auditPythonDependencies(files) {
     for (const detail of details) {
         if (!detail)
             continue;
-        const packageNames = idToPackages.get(detail.id) ?? new Set();
-        const severity = detail.database_specific?.severity?.toLowerCase() || 'unknown';
-        for (const pkgName of packageNames) {
-            const pinned = capped.find((p) => p.name === pkgName)?.version || '';
+        for (const i of idToPackages.get(detail.id) ?? []) {
+            const pkg = capped[i];
             findings.push({
-                package: pkgName,
-                severity,
-                title: detail.summary || `Vulnerable dependency: ${pkgName}`,
+                package: pkg.name,
+                severity: osvSeverity(detail),
+                title: detail.summary || `Vulnerable dependency: ${pkg.name}`,
                 url: `https://osv.dev/vulnerability/${detail.id}`,
-                range: pinned,
+                range: pkg.version,
             });
         }
     }
     return findings.slice(0, 50);
+}
+const DEPENDENCY_FILE = /(^|\/)(package-lock\.json|package\.json|requirements[^/]*\.txt|go\.mod)$/;
+function touchesDependencyFiles(files) {
+    return files.some((f) => DEPENDENCY_FILE.test(f.path));
+}
+const NPM_LOCK_ENTRY = /^\s*"((?:[^"]*\/)?node_modules\/((?:@[^/"]+\/)?[^/"]+))":\s*\{/;
+const JSON_VERSION = /^\s*"version":\s*"([^"]+)"/;
+const DEPS_BLOCK = /^\s*"(dependencies|devDependencies|optionalDependencies)":\s*\{/;
+const PKG_JSON_DEP = /^\s*"((?:@[^/"]+\/)?[^/"]+)":\s*"(\d+\.\d+\.\d+[^"]*)"/;
+const GO_REQUIRE = /^\s*(?:require\s+)?([a-zA-Z0-9.-]+\.[a-z]{2,}\/[^\s]+)\s+(v\d+\.\d+\.\d+[^\s]*)/;
+function packagesAddedByChange(files) {
+    const out = new Map();
+    const add = (p) => out.set(`${p.ecosystem}:${p.name}@${p.version}`, p);
+    for (const f of files) {
+        if (!DEPENDENCY_FILE.test(f.path) || (!f.addedLines && !f.changedRanges))
+            continue;
+        const added = f.addedLines ? new Set(f.addedLines) : null;
+        const isAdded = (n) => (added ? added.has(n) : (0, diff_ranges_1.overlapsAny)(n, n, f.changedRanges));
+        const lines = f.content.split('\n');
+        const name = f.path.split('/').pop();
+        if (name === 'package-lock.json') {
+            let entry = null;
+            lines.forEach((line, i) => {
+                const e = NPM_LOCK_ENTRY.exec(line);
+                if (e)
+                    return void (entry = e[2]);
+                const v = JSON_VERSION.exec(line);
+                if (v && entry && isAdded(i + 1))
+                    add({ name: entry, version: v[1], ecosystem: 'npm' });
+            });
+        }
+        else if (name === 'package.json') {
+            let inDeps = false;
+            lines.forEach((line, i) => {
+                if (DEPS_BLOCK.test(line))
+                    return void (inDeps = true);
+                if (inDeps && /^\s*\}/.test(line))
+                    return void (inDeps = false);
+                const d = inDeps && isAdded(i + 1) ? PKG_JSON_DEP.exec(line) : null;
+                if (d)
+                    add({ name: d[1], version: d[2], ecosystem: 'npm' });
+            });
+        }
+        else if (name === 'go.mod') {
+            lines.forEach((line, i) => {
+                const g = isAdded(i + 1) ? GO_REQUIRE.exec(line) : null;
+                if (g)
+                    add({ name: g[1], version: g[2].replace(/\+incompatible$/, ''), ecosystem: 'Go' });
+            });
+        }
+        else {
+            lines.forEach((line, i) => {
+                const r = isAdded(i + 1) ? REQUIREMENTS_LINE.exec(line.split('#')[0].trim()) : null;
+                if (r)
+                    add({ name: r[1], version: r[2], ecosystem: 'PyPI' });
+            });
+        }
+    }
+    return [...out.values()];
+}
+async function auditChangedDependencies(files) {
+    if (!touchesDependencyFiles(files))
+        return null;
+    return queryOsv(packagesAddedByChange(files));
 }
 //# sourceMappingURL=dependency-audit.js.map

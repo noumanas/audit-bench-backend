@@ -8,6 +8,7 @@ import { GithubAppAuthService, GithubAuth } from './github-app-auth.service';
 export type { GithubAuth };
 import { ContributorStat, ScannedFile } from '../analysis/types';
 import { buildSummaryBody } from '../pr-feedback/summary-comment';
+import type { DoraDeployment, DoraPullRequest } from '../analytics/dora';
 export declare function fetchWithRetry(url: string, init: RequestInit, attempts?: number): Promise<Response>;
 export declare class GithubService implements OnModuleInit, PrPublisher {
     private readonly prisma;
@@ -92,6 +93,10 @@ export declare class GithubService implements OnModuleInit, PrPublisher {
         resolved: boolean;
         outdated: boolean;
     }>>;
+    fetchDeliveryData(auth: GithubAuth, owner: string, repo: string, since: Date): Promise<{
+        deployments: DoraDeployment[];
+        pullRequests: DoraPullRequest[];
+    }>;
     listReviewThread(auth: GithubAuth, owner: string, repo: string, pullNumber: number, rootId: number): Promise<GithubReviewComment[]>;
     replyToReviewComment(auth: GithubAuth, owner: string, repo: string, pullNumber: number, rootId: number, body: string): Promise<void>;
     resolveReviewThread(auth: GithubAuth, owner: string, repo: string, pullNumber: number, rootId: number): Promise<boolean>;

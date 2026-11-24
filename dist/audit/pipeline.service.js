@@ -19,6 +19,7 @@ const cache_service_1 = require("./cache.service");
 const finding_schema_1 = require("../common/finding.schema");
 const types_1 = require("../common/types");
 const verdict_1 = require("../common/verdict");
+const diff_ranges_1 = require("../common/diff-ranges");
 const types_2 = require("./stage1/types");
 const run_stage1_1 = require("./stage1/run-stage1");
 const to_findings_1 = require("./stage1/to-findings");
@@ -60,7 +61,8 @@ let PipelineService = PipelineService_1 = class PipelineService {
         const thresholds = input.thresholds ?? review_thresholds_1.DEFAULT_THRESHOLDS;
         const fullStage1 = await (0, run_stage1_1.runStage1)(input.code, input.filename, thresholds);
         const stage1 = input.changedLineRanges ? (0, filter_to_ranges_1.filterStage1ToRanges)(fullStage1, input.changedLineRanges) : fullStage1;
-        const baseFindings = keep((0, to_findings_1.stage1ToFindings)(stage1, thresholds));
+        const ranges = input.changedLineRanges;
+        const baseFindings = keep((0, to_findings_1.stage1ToFindings)(stage1, thresholds).filter((f) => !ranges?.length || f.line == null || (0, diff_ranges_1.overlapsAny)(f.line, f.endLine ?? f.line, ranges)));
         let result;
         let usage = types_1.ZERO_USAGE;
         if (!stage1.clean && input.localOnly) {

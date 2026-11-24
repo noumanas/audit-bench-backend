@@ -262,7 +262,13 @@ let GithubService = GithubService_1 = class GithubService {
             const content = await this.fetchFileContent(token, owner, repo, f.filename, headSha);
             if (content === null)
                 return null;
-            return { path: f.filename, content, changedRanges: (0, diff_ranges_1.parseChangedRanges)(f.patch), status: f.status };
+            return {
+                path: f.filename,
+                content,
+                changedRanges: (0, diff_ranges_1.parseChangedRanges)(f.patch),
+                addedLines: (0, diff_ranges_1.parseAddedLines)(f.patch),
+                status: f.status,
+            };
         })));
         const files = fetched.filter((f) => f !== null);
         const snapshot = opts.withSnapshot
@@ -591,6 +597,71 @@ let GithubService = GithubService_1 = class GithubService {
                 states.set(id, { resolved: Boolean(t.isResolved), outdated: Boolean(t.isOutdated) });
         }
         return states;
+    }
+    async fetchDeliveryData(auth, owner, repo, since) {
+        const token = await this.requireToken(auth);
+        const gql = async (query, variables) => {
+            const res = await fetch(`${GITHUB_API}/graphql`, {
+                method: 'POST',
+                headers: { ...this.authHeaders(token), 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query, variables }),
+            });
+            if (!res.ok)
+                throw (0, git_host_errors_1.gitHostRequestFailed)('GitHub', res.status);
+            const body = (await res.json());
+            if (!body.data?.repository) {
+                throw new common_1.BadRequestException(body.errors?.[0]?.message ?? `Couldn't read ${owner}/${repo} on GitHub.`);
+            }
+            return body.data.repository;
+        };
+        const after = (iso) => Date.parse(iso) >= since.getTime();
+        const deployments = [];
+        let defaultBranch = 'main';
+        let cursor = null;
+        for (let page = 0; page < 3; page++) {
+            const r = await gql(`query($owner: String!, $repo: String!, $after: String) { repository(owner: $owner, name: $repo) {
+          defaultBranchRef { name }
+          deployments(first: 100, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
+            pageInfo { hasNextPage endCursor }
+            nodes { createdAt environment statuses(first: 10) { nodes { state createdAt } } }
+          } } }`, { owner, repo, after: cursor });
+            defaultBranch = r.defaultBranchRef?.name ?? defaultBranch;
+            const nodes = r.deployments?.nodes ?? [];
+            for (const d of nodes) {
+                if (after(d.createdAt)) {
+                    deployments.push({ createdAt: d.createdAt, environment: d.environment ?? '', statuses: d.statuses?.nodes ?? [] });
+                }
+            }
+            if (!r.deployments?.pageInfo?.hasNextPage || nodes.some((d) => !after(d.createdAt)))
+                break;
+            cursor = r.deployments.pageInfo.endCursor;
+        }
+        const pullRequests = [];
+        cursor = null;
+        for (let page = 0; page < 5; page++) {
+            const r = await gql(`query($owner: String!, $repo: String!, $base: String!, $after: String) { repository(owner: $owner, name: $repo) {
+          pullRequests(states: MERGED, baseRefName: $base, first: 100, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+            pageInfo { hasNextPage endCursor }
+            nodes { number title headRefName createdAt mergedAt updatedAt commits(first: 1) { nodes { commit { authoredDate } } } }
+          } } }`, { owner, repo, base: defaultBranch, after: cursor });
+            const nodes = r.pullRequests?.nodes ?? [];
+            for (const p of nodes) {
+                if (p.mergedAt && after(p.mergedAt)) {
+                    pullRequests.push({
+                        number: p.number,
+                        title: p.title,
+                        headRefName: p.headRefName,
+                        createdAt: p.createdAt,
+                        mergedAt: p.mergedAt,
+                        firstCommitAt: p.commits?.nodes?.[0]?.commit?.authoredDate ?? null,
+                    });
+                }
+            }
+            if (!r.pullRequests?.pageInfo?.hasNextPage || nodes.some((p) => !after(p.updatedAt)))
+                break;
+            cursor = r.pullRequests.pageInfo.endCursor;
+        }
+        return { deployments, pullRequests };
     }
     async listReviewThread(auth, owner, repo, pullNumber, rootId) {
         const token = await this.requireToken(auth);

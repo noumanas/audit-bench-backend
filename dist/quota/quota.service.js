@@ -10,6 +10,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.QuotaService = void 0;
+exports.hasTeamInsights = hasTeamInsights;
 const common_1 = require("@nestjs/common");
 const client_1 = require("@prisma/client");
 const prisma_service_1 = require("../prisma/prisma.service");
@@ -33,6 +34,9 @@ function startOfNextMonth(d = new Date()) {
     const s = startOfMonth(d);
     s.setMonth(s.getMonth() + 1);
     return s;
+}
+function hasTeamInsights(planSlug) {
+    return planSlug === 'team' || planSlug === 'enterprise';
 }
 let QuotaService = class QuotaService {
     prisma;
@@ -93,6 +97,7 @@ let QuotaService = class QuotaService {
             repoScansUsed,
             repoScanLimit: plan.monthlyRepoScanLimit,
             dueDiligence: plan.dueDiligence,
+            teamInsights: hasTeamInsights(plan.slug),
             planExpiresAt: plan.slug === 'free' ? null : owner.planExpiresAt,
             dailyResetsAt: startOfNextDay(),
             monthlyResetsAt: startOfNextMonth(),
@@ -153,6 +158,17 @@ let QuotaService = class QuotaService {
                 scope: 'repo_scans',
             }, common_1.HttpStatus.TOO_MANY_REQUESTS);
         }
+    }
+    async planSlug(userId, db = this.prisma) {
+        const user = await this.loadUserWithPlan(db, userId);
+        return (await this.effectivePlan(db, user)).slug;
+    }
+    async assertTeamInsights(userId, role, db = this.prisma) {
+        if (role === 'admin' || role === 'super_admin')
+            return;
+        if (hasTeamInsights(await this.planSlug(userId, db)))
+            return;
+        throw new common_1.ForbiddenException('Delivery metrics and compliance reports are part of the Team and Enterprise plans.');
     }
     async canUseDueDiligence(userId, role, db = this.prisma) {
         if (role === 'admin' || role === 'super_admin')

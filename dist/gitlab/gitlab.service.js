@@ -212,6 +212,7 @@ let GitlabService = GitlabService_1 = class GitlabService {
                 path: c.new_path,
                 content,
                 changedRanges: (0, diff_ranges_1.parseChangedRanges)(c.diff),
+                addedLines: (0, diff_ranges_1.parseAddedLines)(c.diff),
                 status: c.new_file ? 'added' : c.renamed_file ? 'renamed' : 'modified',
             });
         }

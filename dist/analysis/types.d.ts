@@ -3,6 +3,7 @@ export interface ScannedFile {
     path: string;
     content: string;
     changedRanges?: LineRange[];
+    addedLines?: number[];
     relatedContext?: string;
 }
 export interface DependencyGraphResult {

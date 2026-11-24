@@ -248,3 +248,26 @@ describe('QuotaService.canUseDueDiligence', () => {
     await expect(new QuotaService({} as PrismaService).canUseDueDiligence('u1', 'super_admin', db as never)).resolves.toBe(true);
   });
 });
+
+describe('QuotaService.assertTeamInsights (DORA metrics and compliance reports)', () => {
+  const withPlan = (slug: string) => {
+    const quota = new QuotaService({} as PrismaService);
+    jest.spyOn(quota, 'planSlug').mockResolvedValue(slug);
+    return quota;
+  };
+
+  it.each(['team', 'enterprise'])('allows the %s plan', async (slug) => {
+    await expect(withPlan(slug).assertTeamInsights('u1', 'user')).resolves.toBeUndefined();
+  });
+
+  it.each(['free', 'pro'])('refuses the %s plan with a clear 403', async (slug) => {
+    await expect(withPlan(slug).assertTeamInsights('u1', 'user')).rejects.toThrow(ForbiddenException);
+    await expect(withPlan(slug).assertTeamInsights('u1', 'user')).rejects.toThrow('Team and Enterprise');
+  });
+
+  it('lets admins through for support, without looking up a plan', async () => {
+    const quota = withPlan('free');
+    await expect(quota.assertTeamInsights('u1', 'super_admin')).resolves.toBeUndefined();
+    expect(quota.planSlug).not.toHaveBeenCalled();
+  });
+});

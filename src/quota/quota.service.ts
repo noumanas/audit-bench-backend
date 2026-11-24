@@ -34,6 +34,11 @@ function startOfNextMonth(d = new Date()): Date {
   return s;
 }
 
+/** Plans that include DORA delivery metrics and the compliance evidence report. */
+export function hasTeamInsights(planSlug: string): boolean {
+  return planSlug === 'team' || planSlug === 'enterprise';
+}
+
 @Injectable()
 export class QuotaService {
   constructor(private readonly prisma: PrismaService) {}
@@ -128,6 +133,7 @@ export class QuotaService {
       repoScansUsed,
       repoScanLimit: plan.monthlyRepoScanLimit,
       dueDiligence: plan.dueDiligence,
+      teamInsights: hasTeamInsights(plan.slug),
       // null once expired too — the account is already on Free in effect.
       planExpiresAt: plan.slug === 'free' ? null : owner.planExpiresAt,
       dailyResetsAt: startOfNextDay(),
@@ -246,6 +252,17 @@ export class QuotaService {
   async planSlug(userId: string, db: Db = this.prisma): Promise<string> {
     const user = await this.loadUserWithPlan(db, userId);
     return (await this.effectivePlan(db, user)).slug;
+  }
+
+  /**
+   * DORA delivery metrics and the compliance evidence report are Team and
+   * Enterprise features. admin/super_admin always pass, same support/testing
+   * bypass as due diligence and Alignment Lab.
+   */
+  async assertTeamInsights(userId: string, role: 'user' | 'admin' | 'super_admin', db: Db = this.prisma): Promise<void> {
+    if (role === 'admin' || role === 'super_admin') return;
+    if (hasTeamInsights(await this.planSlug(userId, db))) return;
+    throw new ForbiddenException('Delivery metrics and compliance reports are part of the Team and Enterprise plans.');
   }
 
   /**

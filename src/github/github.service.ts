@@ -32,6 +32,7 @@ import {
   stoppedCheckRun,
 } from '../pr-feedback/check-run';
 import { GithubPull, fetchCiChecks, refetchIfMergeabilityPending, toPrSnapshot } from '../common/github-pr-snapshot';
+import type { DoraDeployment, DoraPullRequest } from '../analytics/dora';
 
 const GITHUB_API = 'https://api.github.com';
 /** Repos larger than this (GitHub reports KB) are reviewed without related-code context. */
@@ -873,6 +874,89 @@ export class GithubService implements OnModuleInit, PrPublisher {
       if (id) states.set(id, { resolved: Boolean(t.isResolved), outdated: Boolean(t.isOutdated) });
     }
     return states;
+  }
+
+  /**
+   * What the DORA metrics need for one repository: production-relevant
+   * deployments and the pull requests merged into the default branch since
+   * `since` (each with its first commit's date). Pages back only as far as
+   * the window, capped so one dashboard load stays a handful of API calls.
+   */
+  async fetchDeliveryData(
+    auth: GithubAuth,
+    owner: string,
+    repo: string,
+    since: Date,
+  ): Promise<{ deployments: DoraDeployment[]; pullRequests: DoraPullRequest[] }> {
+    const token = await this.requireToken(auth);
+    const gql = async (query: string, variables: Record<string, unknown>) => {
+      const res = await fetch(`${GITHUB_API}/graphql`, {
+        method: 'POST',
+        headers: { ...this.authHeaders(token), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, variables }),
+      });
+      if (!res.ok) throw gitHostRequestFailed('GitHub', res.status);
+      const body = (await res.json()) as { data?: any; errors?: Array<{ message: string }> };
+      if (!body.data?.repository) {
+        throw new BadRequestException(body.errors?.[0]?.message ?? `Couldn't read ${owner}/${repo} on GitHub.`);
+      }
+      return body.data.repository;
+    };
+    const after = (iso: string) => Date.parse(iso) >= since.getTime();
+
+    const deployments: DoraDeployment[] = [];
+    let defaultBranch = 'main';
+    let cursor: string | null = null;
+    for (let page = 0; page < 3; page++) {
+      const r = await gql(
+        `query($owner: String!, $repo: String!, $after: String) { repository(owner: $owner, name: $repo) {
+          defaultBranchRef { name }
+          deployments(first: 100, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
+            pageInfo { hasNextPage endCursor }
+            nodes { createdAt environment statuses(first: 10) { nodes { state createdAt } } }
+          } } }`,
+        { owner, repo, after: cursor },
+      );
+      defaultBranch = r.defaultBranchRef?.name ?? defaultBranch;
+      const nodes: any[] = r.deployments?.nodes ?? [];
+      for (const d of nodes) {
+        if (after(d.createdAt)) {
+          deployments.push({ createdAt: d.createdAt, environment: d.environment ?? '', statuses: d.statuses?.nodes ?? [] });
+        }
+      }
+      if (!r.deployments?.pageInfo?.hasNextPage || nodes.some((d) => !after(d.createdAt))) break;
+      cursor = r.deployments.pageInfo.endCursor;
+    }
+
+    const pullRequests: DoraPullRequest[] = [];
+    cursor = null;
+    for (let page = 0; page < 5; page++) {
+      // Ordered by last update: anything merged in the window was updated in it, so stop at the first older one.
+      const r = await gql(
+        `query($owner: String!, $repo: String!, $base: String!, $after: String) { repository(owner: $owner, name: $repo) {
+          pullRequests(states: MERGED, baseRefName: $base, first: 100, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+            pageInfo { hasNextPage endCursor }
+            nodes { number title headRefName createdAt mergedAt updatedAt commits(first: 1) { nodes { commit { authoredDate } } } }
+          } } }`,
+        { owner, repo, base: defaultBranch, after: cursor },
+      );
+      const nodes: any[] = r.pullRequests?.nodes ?? [];
+      for (const p of nodes) {
+        if (p.mergedAt && after(p.mergedAt)) {
+          pullRequests.push({
+            number: p.number,
+            title: p.title,
+            headRefName: p.headRefName,
+            createdAt: p.createdAt,
+            mergedAt: p.mergedAt,
+            firstCommitAt: p.commits?.nodes?.[0]?.commit?.authoredDate ?? null,
+          });
+        }
+      }
+      if (!r.pullRequests?.pageInfo?.hasNextPage || nodes.some((p) => !after(p.updatedAt))) break;
+      cursor = r.pullRequests.pageInfo.endCursor;
+    }
+    return { deployments, pullRequests };
   }
 
   /** Every comment in one inline thread — the root and its replies — oldest first. */

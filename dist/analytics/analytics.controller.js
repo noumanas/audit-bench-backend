@@ -15,6 +15,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AnalyticsController = void 0;
 const common_1 = require("@nestjs/common");
 const analytics_service_1 = require("./analytics.service");
+const dora_service_1 = require("./dora.service");
+const quota_service_1 = require("../quota/quota.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const current_user_decorator_1 = require("../auth/current-user.decorator");
 function parseWindowDays(raw, fallback) {
@@ -25,8 +27,12 @@ function parseWindowDays(raw, fallback) {
 }
 let AnalyticsController = class AnalyticsController {
     analyticsService;
-    constructor(analyticsService) {
+    doraService;
+    quota;
+    constructor(analyticsService, doraService, quota) {
         this.analyticsService = analyticsService;
+        this.doraService = doraService;
+        this.quota = quota;
     }
     overview(user, days, repo) {
         return this.analyticsService.overview(user, parseWindowDays(days, 30), repo || undefined);
@@ -36,6 +42,14 @@ let AnalyticsController = class AnalyticsController {
     }
     repos(user) {
         return this.analyticsService.repos(user);
+    }
+    async doraRepos(user) {
+        await this.quota.assertTeamInsights(user.id, user.role);
+        return this.doraService.repos(user);
+    }
+    async dora(user, repo, days) {
+        await this.quota.assertTeamInsights(user.id, user.role);
+        return this.doraService.metrics(user, repo ?? '', parseWindowDays(days, 30));
     }
 };
 exports.AnalyticsController = AnalyticsController;
@@ -64,9 +78,27 @@ __decorate([
     __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", void 0)
 ], AnalyticsController.prototype, "repos", null);
+__decorate([
+    (0, common_1.Get)('dora/repos'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AnalyticsController.prototype, "doraRepos", null);
+__decorate([
+    (0, common_1.Get)('dora'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Query)('repo')),
+    __param(2, (0, common_1.Query)('days')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String]),
+    __metadata("design:returntype", Promise)
+], AnalyticsController.prototype, "dora", null);
 exports.AnalyticsController = AnalyticsController = __decorate([
     (0, common_1.Controller)('analytics'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    __metadata("design:paramtypes", [analytics_service_1.AnalyticsService])
+    __metadata("design:paramtypes", [analytics_service_1.AnalyticsService,
+        dora_service_1.DoraService,
+        quota_service_1.QuotaService])
 ], AnalyticsController);
 //# sourceMappingURL=analytics.controller.js.map

@@ -3,6 +3,7 @@ export interface LineRange {
     end: number;
 }
 export declare function parseChangedRanges(patch: string): LineRange[];
+export declare function parseAddedLines(patch: string): number[];
 export declare function overlapsAny(start: number, end: number, ranges: LineRange[] | undefined): boolean;
 export interface DiffFile {
     path: string;

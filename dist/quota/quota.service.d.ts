@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 type Db = Prisma.TransactionClient;
+export declare function hasTeamInsights(planSlug: string): boolean;
 export declare class QuotaService {
     private readonly prisma;
     constructor(prisma: PrismaService);
@@ -34,6 +35,7 @@ export declare class QuotaService {
         repoScansUsed: number;
         repoScanLimit: number | null;
         dueDiligence: boolean;
+        teamInsights: boolean;
         planExpiresAt: Date | null;
         dailyResetsAt: Date;
         monthlyResetsAt: Date;
@@ -42,6 +44,8 @@ export declare class QuotaService {
     assertPlanAllowsRepositoryScan(userId: string, db?: Db): Promise<void>;
     assertCanScanNewRepository(userId: string, repoKey: string, db?: Db): Promise<void>;
     assertCanRunAiRepoScan(userId: string, db?: Db): Promise<void>;
+    planSlug(userId: string, db?: Db): Promise<string>;
+    assertTeamInsights(userId: string, role: 'user' | 'admin' | 'super_admin', db?: Db): Promise<void>;
     canUseDueDiligence(userId: string, role: 'user' | 'admin' | 'super_admin', db?: Db): Promise<boolean>;
     assertCanRunInvestigation(userId: string, role: 'user' | 'admin' | 'super_admin', db?: Db): Promise<void>;
     withQuotaCheck<T>(checker: (db: Db) => Promise<void>, create: (db: Db) => Promise<T>, attempt?: number): Promise<T>;

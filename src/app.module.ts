@@ -21,6 +21,7 @@ import { ReportModule } from './report/report.module';
 import { GithubModule } from './github/github.module';
 import { GitlabModule } from './gitlab/gitlab.module';
 import { AnalyticsModule } from './analytics/analytics.module';
+import { ComplianceModule } from './compliance/compliance.module';
 import { AdminModule } from './admin/admin.module';
 import { BadgeModule } from './badge/badge.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
@@ -55,6 +56,7 @@ import { WebVitalsModule } from './web-vitals/web-vitals.module';
     GithubModule,
     GitlabModule,
     AnalyticsModule,
+    ComplianceModule,
     AdminModule,
     BadgeModule,
     WebhooksModule,

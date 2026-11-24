@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseChangedRanges = parseChangedRanges;
+exports.parseAddedLines = parseAddedLines;
 exports.overlapsAny = overlapsAny;
 exports.parseUnifiedDiff = parseUnifiedDiff;
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
@@ -15,6 +16,24 @@ function parseChangedRanges(patch) {
         }
     }
     return ranges;
+}
+function parseAddedLines(patch) {
+    const added = [];
+    let next = 0;
+    for (const line of patch.split('\n')) {
+        const m = HUNK_HEADER.exec(line);
+        if (m) {
+            next = parseInt(m[1], 10);
+            continue;
+        }
+        if (!next || line.startsWith('\\'))
+            continue;
+        if (line.startsWith('+'))
+            added.push(next++);
+        else if (!line.startsWith('-'))
+            next++;
+    }
+    return added;
 }
 function overlapsAny(start, end, ranges) {
     if (!ranges || ranges.length === 0)

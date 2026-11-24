@@ -30,6 +30,7 @@ const report_module_1 = require("./report/report.module");
 const github_module_1 = require("./github/github.module");
 const gitlab_module_1 = require("./gitlab/gitlab.module");
 const analytics_module_1 = require("./analytics/analytics.module");
+const compliance_module_1 = require("./compliance/compliance.module");
 const admin_module_1 = require("./admin/admin.module");
 const badge_module_1 = require("./badge/badge.module");
 const webhooks_module_1 = require("./webhooks/webhooks.module");
@@ -65,6 +66,7 @@ exports.AppModule = AppModule = __decorate([
             github_module_1.GithubModule,
             gitlab_module_1.GitlabModule,
             analytics_module_1.AnalyticsModule,
+            compliance_module_1.ComplianceModule,
             admin_module_1.AdminModule,
             badge_module_1.BadgeModule,
             webhooks_module_1.WebhooksModule,
