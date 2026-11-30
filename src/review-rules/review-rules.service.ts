@@ -4,7 +4,13 @@ import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { findingFingerprint } from '../common/finding-fingerprint';
 import { SignalCounts, reviewQuality } from './review-quality';
-import { DEFAULT_THRESHOLDS, ReviewThresholds, isDefaultThresholds } from '../common/review-thresholds';
+import {
+  DEFAULT_THRESHOLDS,
+  REVIEW_TOOLS,
+  ReviewThresholds,
+  ReviewTool,
+  isDefaultThresholds,
+} from '../common/review-thresholds';
 import { FINDING_STILL_VALID, FeedbackContext, FeedbackReason, MAX_FEEDBACK_COMMENT } from '../common/feedback-reason';
 
 export const RULE_KINDS = ['instruction', 'ignore_path', 'suppress'] as const;
@@ -206,6 +212,7 @@ export class ReviewRulesService {
       deepNesting: row.deepNesting,
       veryHighComplexity: row.veryHighComplexity,
       optionalSuggestions: row.optionalSuggestions,
+      disabledTools: row.disabledTools.filter((t): t is ReviewTool => (REVIEW_TOOLS as readonly string[]).includes(t)),
     };
   }
 

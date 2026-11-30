@@ -16,6 +16,9 @@ function checkSemgrepInstalled(): Promise<boolean> {
   });
 }
 
+/** Whether Semgrep is installed on this server (for the settings page). */
+export const isSemgrepInstalled = () => checkSemgrepInstalled();
+
 /**
  * Best-effort — Semgrep is an external CLI this app doesn't install for
  * you. If it's on PATH we use it as a free extra static-analysis pass;

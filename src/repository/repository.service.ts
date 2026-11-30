@@ -38,6 +38,7 @@ import { PrSnapshot, readinessForScan } from '../common/merge-readiness';
 import { matchesGlob } from '../common/finding-fingerprint';
 import { relatedContextFor, testContextFor } from '../analysis/related-context';
 import { definitionContextFor } from '../analysis/definition-context';
+import { toolEnabled } from '../common/review-thresholds';
 import {
   NO_RULES,
   ReviewRules,
@@ -336,7 +337,7 @@ export class RepositoryService {
     for (const f of analyzable.slice(maxScanFiles)) skipped.push({ path: f.path, reason: 'file_limit' });
     analyzable.splice(maxScanFiles);
     // Only worth computing when the AI will read it.
-    if (opts.repoFiles?.length && !opts.localOnly) {
+    if (opts.repoFiles?.length && !opts.localOnly && toolEnabled(rules.thresholds, 'repo-context')) {
       for (const f of analyzable) {
         // What the change calls, callers that could break, then the tests that
         // cover it: one string, so it rides the existing cache key and prompt plumbing.
@@ -351,7 +352,9 @@ export class RepositoryService {
 
     const secrets = scanChangedLinesForSecrets(analyzable);
     // From all changed files, not just `analyzable`: lockfiles count as generated and are often too big to review.
-    const dependencyVulnerabilities = await auditChangedDependencies(files).catch(() => null);
+    const dependencyVulnerabilities = toolEnabled(rules.thresholds, 'dependencies')
+      ? await auditChangedDependencies(files).catch(() => null)
+      : null;
     const repoContext = `Reviewing a pull/merge request — only the lines this PR/MR actually changed are in scope for each file. ${analyzable.length} file(s) changed.`;
 
     const job = await this.gateAndCreateJob(

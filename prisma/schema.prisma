@@ -890,6 +890,8 @@ model ReviewSettings {
   veryHighComplexity  Int           @default(25)
   // PR reviews: list optional ("info") suggestions in the summary.
   optionalSuggestions Boolean       @default(true)
+  // Analysis steps switched off (see REVIEW_TOOLS in common/review-thresholds.ts).
+  disabledTools       String[]      @default([])
   updatedAt           DateTime      @updatedAt
 }
 

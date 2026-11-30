@@ -1,6 +1,6 @@
 import { Finding } from '../../common/types';
 import { FunctionUnit, Stage1Result } from './types';
-import { DEFAULT_THRESHOLDS, ReviewThresholds } from '../../common/review-thresholds';
+import { DEFAULT_THRESHOLDS, ReviewThresholds, toolEnabled } from '../../common/review-thresholds';
 
 /** Below this, branch count alone never earns a finding. */
 const COMPLEXITY_FLOOR = 10;
@@ -140,7 +140,7 @@ export function stage1ToFindings(stage1: Stage1Result, thresholds: ReviewThresho
     }
   }
 
-  for (const fn of stage1.functions) {
+  for (const fn of toolEnabled(thresholds, 'complexity') ? stage1.functions : []) {
     if (stage1.riskyFunctions.some((r) => r.fn.name === fn.name)) continue;
     const finding = complexityFinding(fn, thresholds);
     if (finding) findings.push(finding);

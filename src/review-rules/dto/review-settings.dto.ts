@@ -1,5 +1,5 @@
-import { IsBoolean, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
-import { THRESHOLD_LIMITS as L } from '../../common/review-thresholds';
+import { ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import { REVIEW_TOOLS, ReviewTool, THRESHOLD_LIMITS as L } from '../../common/review-thresholds';
 
 /** A partial update of a team's review strictness; see common/review-thresholds.ts. */
 export class UpdateReviewSettingsDto {
@@ -30,4 +30,11 @@ export class UpdateReviewSettingsDto {
   @IsOptional()
   @IsBoolean()
   optionalSuggestions?: boolean;
+
+  /** The full list of tools to switch off; an empty list turns everything back on. */
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(REVIEW_TOOLS, { each: true })
+  disabledTools?: ReviewTool[];
 }

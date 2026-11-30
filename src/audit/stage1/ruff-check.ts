@@ -80,6 +80,9 @@ function ruffInstalled(): Promise<boolean> {
   });
 }
 
+/** Whether Ruff is installed on this server (for the settings page). */
+export const ruffAvailable = () => ruffInstalled();
+
 /** For tests: forget whether Ruff was found. */
 export function resetRuffDetection() {
   available = null;
