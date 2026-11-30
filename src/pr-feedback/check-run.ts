@@ -103,6 +103,15 @@ export function inProgressCheckRun(headSha: string) {
 
 /** The in-progress check's text once files are being reviewed. */
 export function progressCheckRun(done: number, total: number) {
+  if (done >= total) {
+    return {
+      status: 'in_progress' as const,
+      output: {
+        title: 'Reviewing… writing the summary',
+        summary: `All ${total} changed file${total === 1 ? '' : 's'} reviewed. Audit Bench Ai is writing the summary and comments now.`,
+      },
+    };
+  }
   return {
     status: 'in_progress' as const,
     output: {

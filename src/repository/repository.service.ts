@@ -513,12 +513,12 @@ export class RepositoryService {
                 where: { id: jobId },
                 data: { filesScanned: { increment: 1 } },
               });
-              progress();
+              progress.fileDone();
               return { path: file.path, result, usage };
             } catch (err) {
               this.logger.warn(`Skipping ${file.path}: ${(err as Error).message}`);
               failures.push({ path: file.path, reason: reviewFailureReason(err) });
-              progress();
+              progress.fileDone();
               return null;
             }
           }),
@@ -529,8 +529,13 @@ export class RepositoryService {
       // ("0 findings, ship it"): fail the scan, which also closes the PR's
       // check as "didn't finish" with the reason.
       if (files.length && failures.length === files.length) {
+        await progress.settle(); // so no progress update lands after the "didn't finish" check
         throw new Error(`The AI review couldn't run: ${failures[0].reason}`);
       }
+
+      // Before the summary call and the final post: shows every file as done,
+      // and nothing still in flight can land after the finished check.
+      await progress.allFilesDone();
 
       const succeededByFile = results.filter((r): r is NonNullable<typeof r> => r !== null);
       const succeeded = succeededByFile.map((r) => r.result);
@@ -665,22 +670,38 @@ export class RepositoryService {
   }
 
   /**
-   * For a pull request review of more than a few files: a callback to run as
-   * each file finishes, which shows "N of M files done" on the PR's
-   * in-progress check at most every 15 seconds. A no-op for anything else.
+   * For a pull request review of more than a few files: shows "N of M files
+   * done" on the PR's in-progress check as files finish (at most every 15
+   * seconds), then "writing the summary" once all are done. allFilesDone()
+   * waits for any update still in flight first, so the caller can post the
+   * finished check knowing no progress update will arrive after it. A no-op
+   * for anything else.
    */
-  private async progressReporter(jobId: string, total: number): Promise<() => void> {
-    if (total <= 3) return () => undefined;
+  private async progressReporter(
+    jobId: string,
+    total: number,
+  ): Promise<{ fileDone: () => void; allFilesDone: () => Promise<void>; settle: () => Promise<void> }> {
+    const none = { fileDone: () => undefined, allFilesDone: async () => undefined, settle: async () => undefined };
+    if (total <= 3) return none;
     const job = await this.prisma.scanJob.findUnique({ where: { id: jobId }, select: { userId: true, prContext: true } });
     const context = job?.prContext as unknown as PrContext | null;
-    if (!job || !context) return () => undefined;
+    if (!job || !context) return none;
     let done = 0;
     let last = Date.now();
-    return () => {
-      done++;
-      if (done === total || Date.now() - last < 15_000) return;
-      last = Date.now();
-      void this.prFeedback.progress(job.userId, context, done, total);
+    let inFlight: Promise<void> = Promise.resolve();
+    return {
+      fileDone: () => {
+        done++;
+        if (done >= total || Date.now() - last < 15_000) return;
+        last = Date.now();
+        const n = done;
+        inFlight = inFlight.then(() => this.prFeedback.progress(job.userId, context, n, total));
+      },
+      allFilesDone: async () => {
+        await inFlight;
+        await this.prFeedback.progress(job.userId, context, total, total);
+      },
+      settle: () => inFlight,
     };
   }
 

@@ -73,6 +73,14 @@ describe('progressCheckRun', () => {
         summary: expect.stringContaining('reviewed 12 of the 30 changed files'),
       },
     });
-    expect(progressCheckRun(1, 1).output.summary).toContain('the 1 changed file it checks');
+    expect(progressCheckRun(1, 2).output.summary).toContain('reviewed 1 of the 2 changed files');
+  });
+
+  it('says the summary is being written once every file is done', () => {
+    const { progressCheckRun } = jest.requireActual<typeof import('./check-run')>('./check-run');
+    expect(progressCheckRun(30, 30).output).toEqual({
+      title: 'Reviewing… writing the summary',
+      summary: 'All 30 changed files reviewed. Audit Bench Ai is writing the summary and comments now.',
+    });
   });
 });
