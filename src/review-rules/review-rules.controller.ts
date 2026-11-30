@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { RequestUser } from '../auth/types';
@@ -6,6 +6,7 @@ import { ReviewRulesService } from './review-rules.service';
 import { CreateReviewRuleDto, UpdateReviewRuleDto } from './dto/review-rule.dto';
 import { UpdateReviewSettingsDto } from './dto/review-settings.dto';
 import { DEFAULT_THRESHOLDS, THRESHOLD_LIMITS } from '../common/review-thresholds';
+import { FEEDBACK_REASONS, FeedbackReason } from '../common/feedback-reason';
 
 @Controller('review-rules')
 @UseGuards(JwtAuthGuard)
@@ -27,6 +28,15 @@ export class ReviewRulesController {
   @Get('quality')
   quality(@CurrentUser() user: RequestUser) {
     return this.rules.quality(user);
+  }
+
+  /** Findings developers disagreed with, and why, last 90 days: the queue for benchmark cases and rule fixes. */
+  @Get('disputed')
+  disputed(@CurrentUser() user: RequestUser, @Query('reason') reason?: string) {
+    if (reason && !FEEDBACK_REASONS.includes(reason as FeedbackReason)) {
+      throw new BadRequestException(`reason must be one of: ${FEEDBACK_REASONS.join(', ')}`);
+    }
+    return this.rules.disputed(user, { reason });
   }
 
   /** How strict reviews are for this team or account, with the defaults and allowed ranges for the form. */

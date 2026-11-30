@@ -75,6 +75,9 @@ export class RepositoryController {
     @Param('index', ParseIntPipe) index: number,
     @Body() dto: UpdateFindingStatusDto,
   ) {
-    return this.repositoryService.setFindingStatus(user, scanFileId, index, dto.status);
+    return this.repositoryService.setFindingStatus(user, scanFileId, index, dto.status, {
+      reason: dto.reason,
+      comment: dto.comment,
+    });
   }
 }

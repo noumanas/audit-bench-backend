@@ -72,14 +72,20 @@ export function stage1ToFindings(stage1: Stage1Result, thresholds: ReviewThresho
   }
 
   for (const p of stage1.python) {
+    // Ruff's correctness rules (undefined names, syntax errors, mutable defaults) are bugs, not security issues.
+    const bug = /^ruff\/(?!S)/.test(p.ruleId);
     findings.push({
       severity: p.severity === 'error' ? 'high' : 'medium',
-      category: 'Security',
+      category: bug ? 'Logic' : 'Security',
       title: p.title ?? `Python check: ${p.ruleId}`,
       line: p.line || null,
       description: p.message,
-      rootCause: `Matched the local rule ${p.ruleId}.`,
-      suggestedFix: 'Review the code path and replace the risky pattern with a safer alternative.',
+      rootCause: p.ruleId.startsWith('ruff/')
+        ? `Found by Ruff's ${p.ruleId.slice(5)} check, which reads the code's syntax tree.`
+        : `Matched the local rule ${p.ruleId}.`,
+      suggestedFix: bug
+        ? 'Fix the code so it runs as intended: define or import the name, or correct the statement.'
+        : 'Review the code path and replace the risky pattern with a safer alternative.',
       examplePatch: null,
       confidence: p.severity === 'error' ? 0.9 : 0.75,
     });
