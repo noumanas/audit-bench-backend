@@ -85,6 +85,21 @@ describe('ReviewRulesService.learn', () => {
     expect(prisma.reviewRule.delete).toHaveBeenCalledWith({ where: { id: 'r1' } });
   });
 
+  it('never learns to skip a finding dismissed only for its severity or its fix', async () => {
+    const prisma = {
+      findingFeedback: {
+        groupBy: jest.fn().mockResolvedValue([
+          { signal: 'wont_fix', reason: 'wrong_severity', _count: { _all: 2 } },
+          { signal: 'not_an_issue', reason: 'invalid_fix', _count: { _all: 1 } },
+          { signal: 'wont_fix', reason: 'false_positive', _count: { _all: 1 } },
+        ]),
+      },
+      reviewRule: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
+    };
+    await new ReviewRulesService(prisma as never).learn(owner, 'acme/api', 'fp', 't', 'Logic');
+    expect(prisma.reviewRule.create).not.toHaveBeenCalled();
+  });
+
   it('keeps an existing learned rule’s evidence current instead of duplicating it', async () => {
     const { service, prisma } = setup({ down: 3 }, { id: 'r1' });
     await service.learn(owner, 'acme/api', 'fp', 't', 'Logic');
@@ -129,5 +144,39 @@ describe('ReviewRulesService.outcomes', () => {
     expect(out.total).toEqual({ accepted: 3, dismissed: 2, ignored: 1, total: 6 });
     expect(out.byCategory.Security).toEqual({ accepted: 3, dismissed: 0, ignored: 1, total: 4 });
     expect(prisma.findingFeedback.groupBy.mock.calls[0][0].where).toMatchObject({ source: 'outcome', userId: 'u1', organizationId: null });
+  });
+});
+
+describe('ReviewRulesService.recordFeedback', () => {
+  const owner = { id: 'u1', organizationId: null };
+  const setup = () => {
+    const prisma = {
+      findingFeedback: { upsert: jest.fn().mockResolvedValue(undefined), groupBy: jest.fn().mockResolvedValue([]) },
+      reviewRule: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    return { service: new ReviewRulesService(prisma as never), prisma };
+  };
+  const base = { repo: 'acme/api', path: 'a.py', category: 'Security', title: 'eval() runs input', source: 'app', sourceRef: 'app:f:0' };
+
+  it('stores the reason, a trimmed comment and what the finding said', async () => {
+    const { service, prisma } = setup();
+    await service.recordFeedback(owner, {
+      ...base,
+      signal: 'wont_fix',
+      reason: 'false_positive',
+      comment: `  ${'x'.repeat(1200)}  `,
+      context: { line: 4, severity: 'critical', evidence: '4 | model.eval()' },
+    });
+    const { create, update } = prisma.findingFeedback.upsert.mock.calls[0][0];
+    expect(create).toMatchObject({ reason: 'false_positive', context: { line: 4, severity: 'critical' }, signal: 'wont_fix' });
+    expect(create.comment).toHaveLength(1000);
+    expect(update).toMatchObject({ signal: 'wont_fix', reason: 'false_positive' });
+  });
+
+  it('clears an earlier reason when the signal changes without one', async () => {
+    const { service, prisma } = setup();
+    await service.recordFeedback(owner, { ...base, signal: 'accepted', comment: '   ' });
+    const { update } = prisma.findingFeedback.upsert.mock.calls[0][0];
+    expect(update).toMatchObject({ signal: 'accepted', reason: null, comment: null });
   });
 });

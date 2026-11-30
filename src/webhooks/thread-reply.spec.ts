@@ -4,6 +4,8 @@ import {
   buildRecheckPrompt,
   codeWindow,
   formatAgentReply,
+  recheckReason,
+  recheckSchema,
 } from "./thread-reply";
 
 // Same as pipeline.service.spec: the real Stage 1 module loads prettier's ESM-only build, which Jest can't run.
@@ -12,6 +14,21 @@ jest.mock("../audit/stage1/run-stage1", () => ({ runStage1: jest.fn() }));
 
 const FINDING =
   "<!-- audit-bench:finding -->\n**🛡️ Security | 🟠 High**\n\n**Token is logged**\n\nThe token is written to the log.";
+
+describe("recheck reasons", () => {
+  const recheck = (over: Record<string, unknown>) => recheckSchema.parse({ status: "not_an_issue", reply: "ok", ...over });
+
+  it("records why a finding was withdrawn or downgraded, and nothing otherwise", () => {
+    expect(recheckReason(recheck({ reason: "not_relevant" }))).toBe("not_relevant");
+    expect(recheckReason(recheck({}))).toBe("other");
+    expect(recheckReason(recheck({ status: "downgraded", severity: "low" }))).toBe("wrong_severity");
+    expect(recheckReason(recheck({ status: "still_applies", reason: "false_positive" }))).toBeNull();
+  });
+
+  it("never fails a recheck over an unknown reason", () => {
+    expect(recheck({ reason: "because" }).reason).toBeNull();
+  });
+});
 
 describe("thread reply helpers", () => {
   it("numbers the current code around the commented lines", () => {

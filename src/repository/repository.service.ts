@@ -57,6 +57,7 @@ import {
 import { PrContext, PrFeedback } from '../pr-feedback/pr-feedback.types';
 import { withoutConflictingReplacements } from '../pr-feedback/inline-comment';
 import { Finding, FindingStatus, FindingStatuses, FINDING_STATUSES } from '../common/finding.schema';
+import { FeedbackReason } from '../common/feedback-reason';
 import { RepoRef } from '../common/repo-ref.types';
 import { deriveRepoKey } from '../common/repo-key';
 import { WorkspaceActor, workspaceWhere, canViewResource } from '../common/workspace-scope';
@@ -681,7 +682,7 @@ export class RepositoryService {
     jobId: string,
     total: number,
   ): Promise<{ fileDone: () => void; allFilesDone: () => Promise<void>; settle: () => Promise<void> }> {
-    const none = { fileDone: () => undefined, allFilesDone: async () => undefined, settle: async () => undefined };
+    const none = { fileDone: () => undefined, allFilesDone: () => Promise.resolve(), settle: () => Promise.resolve() };
     if (total <= 3) return none;
     const job = await this.prisma.scanJob.findUnique({ where: { id: jobId }, select: { userId: true, prContext: true } });
     const context = job?.prContext as unknown as PrContext | null;
@@ -826,7 +827,13 @@ export class RepositoryService {
     return { ...job, riskAggregation, tddAssessment, mergeReadiness: readinessForScan(job) };
   }
 
-  async setFindingStatus(actor: WorkspaceActor, scanFileId: string, findingIndex: number, status: FindingStatus) {
+  async setFindingStatus(
+    actor: WorkspaceActor,
+    scanFileId: string,
+    findingIndex: number,
+    status: FindingStatus,
+    feedback: { reason?: FeedbackReason; comment?: string } = {},
+  ) {
     if (!FINDING_STATUSES.includes(status)) {
       throw new BadRequestException(`status must be one of: ${FINDING_STATUSES.join(', ')}`);
     }
@@ -851,24 +858,38 @@ export class RepositoryService {
       data: { findingStatuses: statuses as unknown as Prisma.InputJsonValue },
     });
 
-    // "Won't fix" teaches the team's review rules; reopening takes it back.
+    // "Won't fix" (with the reason, when given) teaches the team's review
+    // rules; "In progress" says the finding is real; reopening takes either back.
     const repo = repoFromSourceName(file.scanJob.sourceName, file.scanJob.sourceType);
     if (repo) {
       const owner = { id: file.scanJob.userId, organizationId: file.scanJob.organizationId };
       const sourceRef = `app:${scanFileId}:${findingIndex}`;
       const f = findings[findingIndex] as Finding;
-      if (status === 'wont_fix') {
+      if (status === 'open') {
+        await this.reviewRules.withdrawFeedback(owner, sourceRef);
+      } else {
+        const wontFix = status === 'wont_fix';
         await this.reviewRules.recordFeedback(owner, {
           repo,
           path: file.path,
           category: f.category,
           title: f.title,
-          signal: 'wont_fix',
+          signal: wontFix ? 'wont_fix' : 'accepted',
           source: 'app',
           sourceRef,
+          reason: wontFix ? feedback.reason : null,
+          comment: wontFix ? feedback.comment : null,
+          context: {
+            line: f.line,
+            endLine: f.endLine,
+            severity: f.severity,
+            confidence: f.confidence,
+            verification: f.verification,
+            evidence: f.evidence,
+            description: f.description,
+            ref: file.scanJob.id,
+          },
         });
-      } else {
-        await this.reviewRules.withdrawFeedback(owner, sourceRef);
       }
     }
     return updated;

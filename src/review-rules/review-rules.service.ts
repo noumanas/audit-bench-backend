@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { findingFingerprint } from '../common/finding-fingerprint';
 import { SignalCounts, reviewQuality } from './review-quality';
 import { DEFAULT_THRESHOLDS, ReviewThresholds, isDefaultThresholds } from '../common/review-thresholds';
+import { FINDING_STILL_VALID, FeedbackContext, FeedbackReason, MAX_FEEDBACK_COMMENT } from '../common/feedback-reason';
 
 export const RULE_KINDS = ['instruction', 'ignore_path', 'suppress'] as const;
 export type RuleKind = (typeof RULE_KINDS)[number];
@@ -265,14 +266,24 @@ export class ReviewRulesService {
       signal: FeedbackSignal;
       source: string;
       sourceRef: string;
+      /** Why the developer disagreed, when they said. */
+      reason?: FeedbackReason | null;
+      comment?: string | null;
+      context?: FeedbackContext | null;
     },
   ) {
-    const fingerprint = findingFingerprint(f);
+    const { reason, comment, context, ...base } = f;
+    const fingerprint = findingFingerprint(base);
+    const details = {
+      reason: reason ?? null,
+      comment: comment?.trim().slice(0, MAX_FEEDBACK_COMMENT) || null,
+      context: context ? (context as Prisma.InputJsonValue) : Prisma.DbNull,
+    };
     try {
       await this.prisma.findingFeedback.upsert({
         where: { sourceRef: f.sourceRef },
-        create: { ...f, fingerprint, userId: owner.id, organizationId: owner.organizationId },
-        update: { signal: f.signal },
+        create: { ...base, ...details, fingerprint, userId: owner.id, organizationId: owner.organizationId },
+        update: { signal: f.signal, ...details },
       });
       await this.learn(owner, f.repo, fingerprint, f.title, f.category);
     } catch (err) {
@@ -313,6 +324,14 @@ export class ReviewRulesService {
     });
     const signals: SignalCounts = {};
     for (const r of rows) (signals[r.source] ??= {})[r.signal] = r._count._all;
+    const reasonRows = await this.prisma.findingFeedback.groupBy({
+      by: ['reason'],
+      where: { createdAt: { gte: since }, reason: { not: null }, ...feedbackScope },
+      _count: { _all: true },
+    });
+    // Why developers disagreed with findings: what to fix first.
+    const reasons: Record<string, number> = {};
+    for (const r of reasonRows) if (r.reason) reasons[r.reason] = r._count._all;
 
     const jobScope = !owner
       ? Prisma.empty
@@ -342,6 +361,7 @@ export class ReviewRulesService {
 
     return {
       days,
+      reasons,
       ...reviewQuality(signals, {
         reviews: Number(volume?.reviews ?? 0),
         findings: Number(volume?.findings ?? 0),
@@ -356,9 +376,43 @@ export class ReviewRulesService {
     };
   }
 
+  /**
+   * This team's or account's findings that a developer disagreed with and
+   * said why, newest first: the queue to review and turn into benchmark
+   * cases or rule fixes. Scoped to the owner, so nobody sees another
+   * team's code.
+   */
+  async disputed(owner: Owner, opts: { days?: number; reason?: string; limit?: number } = {}) {
+    const days = opts.days ?? 90;
+    return this.prisma.findingFeedback.findMany({
+      where: {
+        createdAt: { gte: new Date(Date.now() - days * 86_400_000) },
+        reason: opts.reason ? opts.reason : { not: null },
+        ...(owner.organizationId
+          ? { organizationId: owner.organizationId }
+          : { userId: owner.id, organizationId: null }),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(Math.max(opts.limit ?? 100, 1), 500),
+      select: {
+        id: true,
+        repo: true,
+        path: true,
+        category: true,
+        title: true,
+        signal: true,
+        source: true,
+        reason: true,
+        comment: true,
+        context: true,
+        createdAt: true,
+      },
+    });
+  }
+
   async learn(owner: Owner, repo: string, fingerprint: string, title: string, category: string) {
     const signals = await this.prisma.findingFeedback.groupBy({
-      by: ['signal'],
+      by: ['signal', 'reason'],
       where: {
         repo: { equals: repo, mode: 'insensitive' },
         fingerprint,
@@ -370,7 +424,10 @@ export class ReviewRulesService {
     });
     const count = (names: string[]) =>
       signals.filter((s) => names.includes(s.signal)).reduce((n, s) => n + s._count._all, 0);
-    const negative = count(NEGATIVE);
+    // "Wrong severity" or "bad fix" says the finding is real: never a reason to stop raising it.
+    const negative = signals
+      .filter((s) => NEGATIVE.includes(s.signal) && !FINDING_STILL_VALID.has(s.reason ?? ''))
+      .reduce((n, s) => n + s._count._all, 0);
     const positive = count(POSITIVE);
 
     const existing = await this.prisma.reviewRule.findFirst({

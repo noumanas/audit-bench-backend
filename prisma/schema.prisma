@@ -792,6 +792,14 @@ model FindingFeedback {
   // 'up' | 'down' | 'not_an_issue' | 'resolved' | 'wont_fix'
   signal         String
   source         String // 'reaction' | 'thread' | 'app'
+  // Why the developer disagreed (see src/common/feedback-reason.ts), and
+  // their own words. Null for signals that carry no reason (reactions).
+  reason         String?
+  comment        String?
+  // What the finding said when it was judged: line, severity, confidence,
+  // verification and its quoted evidence. Lets a report be reviewed and
+  // turned into a benchmark case without re-running the review.
+  context        Json?
   // Dedupe key, so re-harvesting a PR's reactions doesn't double count.
   sourceRef      String   @unique
   createdAt      DateTime @default(now())

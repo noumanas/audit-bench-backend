@@ -24,6 +24,7 @@ import {
   buildRecheckPrompt,
   codeWindow,
   formatAgentReply,
+  recheckReason,
   recheckSchema,
   settlesThread,
 } from './thread-reply';
@@ -332,6 +333,10 @@ export class WebhooksService {
             signal,
             source: 'thread',
             sourceRef: `thread:${repoIdentifier}:${rootId}`,
+            reason: recheckReason(result),
+            // The contributor's latest words: what they objected to.
+            comment: [...thread].reverse().find((c) => !c.body.includes('<!-- audit-bench'))?.body ?? null,
+            context: { line: start, endLine: end, ref: headSha },
           });
         }
       }
