@@ -27,7 +27,7 @@ describe('toPythonFindings', () => {
 });
 
 describe('mergeRuffFindings', () => {
-  const code = ['import pickle', 'model.eval()', 'data = pickle.loads(blob)', 'API_KEY = "sk_live_0123456789abcdef0123"'].join('\n');
+  const code = ['import pickle', 'model.eval()', 'data = pickle.loads(blob)', 'API_KEY = "placeholder-not-a-key"'].join('\n');
   const patterns = runPythonCheck(code, 'app.py');
 
   it("lets Ruff's syntax-tree rules replace the matching pattern rules, and keeps the rest", () => {
