@@ -58,6 +58,12 @@ describe('inlineCommentBody', () => {
     expect(body.trim().split('\n').pop()).toMatch(/^<sub>✅ Confirmed by a second check · 82% confidence/);
   });
 
+  it('says when a code check, not AI, found it, without a confidence score', () => {
+    const last = inlineCommentBody({ ...finding, source: 'tool' }).trim().split('\n').pop();
+    expect(last).toMatch(/^<sub>🔧 Found by a code check, not AI · 💬/);
+    expect(last).not.toContain('confidence');
+  });
+
   it('marks a finding the second check could not confirm', () => {
     const body = inlineCommentBody({ ...finding, verification: 'uncertain' });
     expect(body).toContain("> ⚠️ **Needs review:** a second check couldn't confirm this");

@@ -377,6 +377,8 @@ model Audit {
   // Free, local-only checks (ESLint/TSC/complexity/formatting/risk triage) —
   // see src/audit/stage1/types.ts. Always populated, even on a pure Stage 1 run.
   stage1          Json?
+  // Withdrawn by the independent check — same shape as AuditCache.withdrawn.
+  withdrawn       Json?
   // False when Stage 1 found nothing worth escalating and no LLM call was
   // made — these runs don't consume plan quota. True on a cache hit that
   // was originally AI-reviewed.
@@ -402,6 +404,10 @@ model AuditCache {
   summary     String
   findings    Json
   stage1      Json?
+  // Findings the independent check withdrew, with its reason (see
+  // audit/stage2/verify-findings.ts): shown so a wrong withdrawal can be
+  // spotted. Null when nothing was withdrawn or the check didn't run.
+  withdrawn   Json?
   aiInvoked   Boolean  @default(false)
   hitCount    Int      @default(0)
   createdAt   DateTime @default(now())
@@ -532,6 +538,8 @@ model ScanFile {
   // Same triage-state shape as Audit.findingStatuses — see there.
   findingStatuses Json?
   stage1          Json?
+  // Withdrawn by the independent check — same shape as AuditCache.withdrawn.
+  withdrawn       Json?
   aiInvoked       Boolean  @default(true)
   fromCache       Boolean  @default(false)
   createdAt       DateTime @default(now())

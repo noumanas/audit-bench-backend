@@ -72,7 +72,11 @@ describe('applyVerification', () => {
       ['c', 'medium', 'uncertain'],
     ]);
     expect(findings[2].confidence).toBe(0.6);
-    expect(report).toEqual({ confirmed: 1, uncertain: 1, rejected: [{ title: 'b', reason: 'model.eval() is a PyTorch method' }] });
+    expect(report).toEqual({
+      confirmed: 1,
+      uncertain: 1,
+      rejected: [{ title: 'b', severity: 'critical', category: 'Security', line: 3, reason: 'model.eval() is a PyTorch method' }],
+    });
   });
 
   it('leaves findings the checker did not answer for, and ignores unknown indexes', () => {
@@ -130,6 +134,11 @@ describe('PipelineService: checking severe findings', () => {
     expect(result.findings.map((f) => f.title)).toEqual(['Long line']);
     expect(result.verdict).toBe('pass');
     expect(usage).toEqual({ inputTokens: 13, outputTokens: 7 });
+    // Kept, with the reason, so a wrong withdrawal can be spotted; and the AI's findings are marked as such.
+    expect(result.withdrawn).toEqual([
+      { title: 'eval() runs user input', severity: 'critical', category: 'Security', line: 1, reason: 'model.eval() is a method' },
+    ]);
+    expect(result.findings[0].source).toBe('ai');
   });
 
   it('makes no extra call when nothing is critical or high', async () => {
@@ -153,10 +162,12 @@ describe('PipelineService: checking severe findings', () => {
     expect(result.findings.map((f) => f.title)).toEqual(['eval() runs user input']);
   });
 
-  it("never keeps a verification mark the reviewing model wrote itself", async () => {
+  it("never keeps a verification mark or source the reviewing model wrote itself", async () => {
     const { llm, pipeline } = setup();
-    llm.completeStructured.mockResolvedValueOnce(review([{ ...minor, verification: 'confirmed' }]));
+    llm.completeStructured.mockResolvedValueOnce(review([{ ...minor, verification: 'confirmed', source: 'tool' }]));
     const { result } = await pipeline.run({ filename: 'a.py', code: 'x', provider: 'openai' });
     expect(result.findings[0].verification).toBeUndefined();
+    expect(result.findings[0].source).toBe('ai');
+    expect(result.withdrawn).toBeUndefined();
   });
 });

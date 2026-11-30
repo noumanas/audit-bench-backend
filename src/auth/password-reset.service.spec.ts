@@ -122,7 +122,8 @@ describe('PasswordResetService', () => {
     await expect(t.service.resetPassword('dev@acme.io', resetToken, 'another-password', ctx)).rejects.toThrow(
       BadRequestException,
     );
-  });
+    // Real password hashing: ~2 s alone, past Jest's 5 s default when the whole suite runs in parallel.
+  }, 20_000);
 
   it('rejects a wrong or expired reset token', async () => {
     const t = setup();

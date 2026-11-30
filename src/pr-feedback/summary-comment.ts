@@ -62,6 +62,13 @@ function notRepeatedNote(feedback: PrFeedback): string | null {
   return `_Not repeated: ${parts.join(', ')}._`;
 }
 
+/** Findings a second check withdrew before posting, one line each, with the reason. */
+function withdrawnLines(feedback: PrFeedback): string[] {
+  return (feedback.withdrawn ?? [])
+    .slice(0, 15)
+    .map((w) => `- \`${w.path}\`${w.line ? `:${w.line}` : ''}: **${w.title}**. ${w.reason}`);
+}
+
 /** Optional suggestions, one line each: never comments, never the verdict. */
 function suggestionLines(feedback: PrFeedback): string[] {
   return (feedback.suggestions ?? [])
@@ -88,6 +95,21 @@ export function buildSummaryBody(feedback: PrFeedback, opts: { posted?: number; 
   const repeats = notRepeatedNote(feedback);
   if (repeats) lines.push(repeats);
   lines.push('');
+  const withdrawn = withdrawnLines(feedback);
+  if (withdrawn.length) {
+    lines.push(
+      ...details(
+        `<b>Withdrawn after a second check:</b> ${feedback.withdrawn!.length}`,
+        [
+          'A second, independent check tested these against the code and found them wrong, so they weren’t posted. If one is real, say so in a comment.',
+          '',
+          ...withdrawn,
+        ],
+        false,
+      ),
+      '',
+    );
+  }
 
   // Merge risk (AI) and readiness (GitHub state + findings).
   if (insights) {
@@ -253,6 +275,8 @@ export function buildPlainSummary(feedback: PrFeedback, opts: { posted?: number;
   }
   const repeats = notRepeatedNote(feedback);
   if (repeats) lines.push(repeats, '');
+  const withdrawn = withdrawnLines(feedback);
+  if (withdrawn.length) lines.push(`**Withdrawn after a second check** (found wrong, not posted):`, ...withdrawn, '');
   if (feedback.readiness) lines.push(`**Merge readiness:** ${READINESS_LABEL[feedback.readiness.status]}`, '');
   lines.push(`**Findings:** ${counts.length ? counts.map(([s, n]) => `${n} ${s}`).join(', ') : 'none'}`, '');
   if (feedback.summary) lines.push(`**Scope:** ${feedback.summary}${sha ? ` (commit \`${sha}\`)` : ''}`, '');

@@ -121,6 +121,16 @@ describe('buildSummaryBody', () => {
     },
   };
 
+  it('lists findings a second check withdrew, with the reason, so a wrong withdrawal can be challenged', () => {
+    const body = buildSummaryBody(
+      { ...base, withdrawn: [{ path: 'train.py', line: 40, title: 'eval() runs user input', reason: 'model.eval() is a PyTorch method.' }] },
+      { posted: 1 },
+    );
+    expect(body).toContain('<b>Withdrawn after a second check:</b> 1');
+    expect(body).toContain('- `train.py`:40: **eval() runs user input**. model.eval() is a PyTorch method.');
+    expect(buildSummaryBody(base, { posted: 1 })).not.toContain('Withdrawn');
+  });
+
   it('lays the comment out like a reviewer bot: button, count, risk, checks, walkthrough, info, prompt, thanks', () => {
     const body = buildSummaryBody(base, { posted: 1 });
     const order = [

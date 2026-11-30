@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { LlmService } from '../llm/llm.service';
 import { AuditCacheService, CachedAuditResult, cacheExtraKey } from './cache.service';
-import { auditResultSchema } from '../common/finding.schema';
+import { WithdrawnFinding, auditResultSchema } from '../common/finding.schema';
 import { AuditResult, Finding, LlmProviderName, TokenUsage, ZERO_USAGE, addUsage } from '../common/types';
 import { verdictForSeverities, worstVerdict } from '../common/verdict';
 import { LineRange, overlapsAny } from '../common/diff-ranges';
@@ -128,7 +128,7 @@ export class PipelineService {
       stage1ToFindings(stage1, thresholds).filter(
         (f) => !ranges?.length || f.line == null || overlapsAny(f.line, f.endLine ?? f.line, ranges),
       ),
-    );
+    ).map((f) => ({ ...f, source: 'tool' as const }));
 
     let result: CachedAuditResult;
     let usage: TokenUsage = ZERO_USAGE;
@@ -213,8 +213,8 @@ export class PipelineService {
       // only when the team wants them. Audits and scans never carry them, so
       // clients that predate "info" (the VS Code extension, the CLI) never see one.
       const allowInfo = diffReview && thresholds.optionalSuggestions;
-      // "verification" is ours to set (below), never the reviewing model's.
-      const reviewed = aiResult.findings.map((f) => ({ ...f, verification: undefined }));
+      // "verification" and "source" are ours to set, never the reviewing model's.
+      const reviewed = aiResult.findings.map((f) => ({ ...f, verification: undefined, source: 'ai' as const }));
       const { findings: calibrated, report } = calibrateFindings(
         allowInfo ? reviewed : reviewed.filter((f) => f.severity !== 'info'),
         thresholds,
@@ -244,6 +244,7 @@ export class PipelineService {
         findings,
         stage1,
         aiInvoked: true,
+        ...(verified.withdrawn.length ? { withdrawn: verified.withdrawn } : {}),
       };
     }
 
@@ -263,9 +264,9 @@ export class PipelineService {
     input: PipelineInput,
     findings: Finding[],
     diffReview: boolean,
-  ): Promise<{ findings: Finding[]; changed: boolean; usage?: TokenUsage }> {
+  ): Promise<{ findings: Finding[]; changed: boolean; withdrawn: WithdrawnFinding[]; usage?: TokenUsage }> {
     const severe = findings.filter((f) => SEVERE.has(f.severity));
-    if (!severe.length || process.env.VERIFY_SEVERE_FINDINGS === 'false') return { findings, changed: false };
+    if (!severe.length || process.env.VERIFY_SEVERE_FINDINGS === 'false') return { findings, changed: false, withdrawn: [] };
     try {
       const prompt = buildVerifyPrompt({
         filename: input.filename,
@@ -283,10 +284,15 @@ export class PipelineService {
             (report.rejected.length ? ` [${report.rejected.map((r) => `${r.title}: ${r.reason}`).join(' | ')}]` : ''),
         );
       }
-      return { findings: out, changed: report.rejected.length > 0 || report.uncertain > 0, usage };
+      return {
+        findings: out,
+        changed: report.rejected.length > 0 || report.uncertain > 0,
+        withdrawn: report.rejected,
+        usage,
+      };
     } catch (err) {
       this.logger.warn(`Verification of ${input.filename} failed, keeping findings as reviewed: ${(err as Error).message}`);
-      return { findings, changed: false };
+      return { findings, changed: false, withdrawn: [] };
     }
   }
 }
