@@ -466,11 +466,13 @@ export class RepositoryService {
     try {
       await this.prisma.scanJob.update({ where: { id: jobId }, data: { status: 'processing' } });
 
-      const limit = pLimit(5);
+      // Files are reviewed in parallel: each waits mostly on the AI, not on CPU.
+      const limit = pLimit(Math.max(1, Math.floor(Number(this.config.get('REVIEW_CONCURRENCY'))) || 8));
       let filesFromCache = 0;
       let filesAiSkipped = 0;
       let anyFreshAiInvoked = false;
       const failures: Array<{ path: string; reason: string }> = [];
+      const progress = await this.progressReporter(jobId, files.length);
 
       const results = await Promise.all(
         files.map((file) =>
@@ -511,10 +513,12 @@ export class RepositoryService {
                 where: { id: jobId },
                 data: { filesScanned: { increment: 1 } },
               });
+              progress.fileDone();
               return { path: file.path, result, usage };
             } catch (err) {
               this.logger.warn(`Skipping ${file.path}: ${(err as Error).message}`);
               failures.push({ path: file.path, reason: reviewFailureReason(err) });
+              progress.fileDone();
               return null;
             }
           }),
@@ -525,8 +529,13 @@ export class RepositoryService {
       // ("0 findings, ship it"): fail the scan, which also closes the PR's
       // check as "didn't finish" with the reason.
       if (files.length && failures.length === files.length) {
+        await progress.settle(); // so no progress update lands after the "didn't finish" check
         throw new Error(`The AI review couldn't run: ${failures[0].reason}`);
       }
+
+      // Before the summary call and the final post: shows every file as done,
+      // and nothing still in flight can land after the finished check.
+      await progress.allFilesDone();
 
       const succeededByFile = results.filter((r): r is NonNullable<typeof r> => r !== null);
       const succeeded = succeededByFile.map((r) => r.result);
@@ -658,6 +667,48 @@ export class RepositoryService {
         );
       }
     }
+  }
+
+  /**
+   * For a pull request review of more than a few files: shows "N of M files
+   * done" on the PR's in-progress check as files finish (at most every 15
+   * seconds), then "writing the summary" once all are done. allFilesDone()
+   * waits for any update still in flight first, so the caller can post the
+   * finished check knowing no progress update will arrive after it. A no-op
+   * for anything else.
+   */
+  private async progressReporter(
+    jobId: string,
+    total: number,
+  ): Promise<{ fileDone: () => void; allFilesDone: () => Promise<void>; settle: () => Promise<void> }> {
+    const none = { fileDone: () => undefined, allFilesDone: async () => undefined, settle: async () => undefined };
+    if (total <= 3) return none;
+    const job = await this.prisma.scanJob.findUnique({ where: { id: jobId }, select: { userId: true, prContext: true } });
+    const context = job?.prContext as unknown as PrContext | null;
+    if (!job || !context) return none;
+    let done = 0;
+    let last = Date.now();
+    let inFlight: Promise<void> = Promise.resolve();
+    // Progress is a courtesy: a failed update is logged and never rejects,
+    // so it can't break later updates or fail a review whose files all passed.
+    const send = (n: number) =>
+      this.prFeedback.progress(job.userId, context, n, total).catch((err: unknown) => {
+        this.logger.warn(`Progress update failed for scan ${jobId}: ${(err as Error).message}`);
+      });
+    return {
+      fileDone: () => {
+        done++;
+        if (done >= total || Date.now() - last < 15_000) return;
+        last = Date.now();
+        const n = done;
+        inFlight = inFlight.then(() => send(n));
+      },
+      allFilesDone: async () => {
+        await inFlight;
+        await send(total);
+      },
+      settle: () => inFlight,
+    };
   }
 
   async republishPrFeedback(actor: WorkspaceActor, id: string) {

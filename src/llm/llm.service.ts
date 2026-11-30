@@ -12,7 +12,7 @@ import { KimiProvider } from './providers/kimi.provider';
 import { XaiProvider } from './providers/xai.provider';
 import { MistralProvider } from './providers/mistral.provider';
 import { MiniMaxProvider } from './providers/minimax.provider';
-import { LlmProviderName, TokenUsage } from '../common/types';
+import { LlmProviderName, TokenUsage, addUsage } from '../common/types';
 
 export interface StructuredResult<T> {
   result: T;
@@ -99,17 +99,19 @@ export class LlmService {
     // every prompt author to remember it (see openai.provider.ts).
     const withJsonReminder = (p: string) => (/\bjson\b/i.test(p) ? p : `${p}\n\nRespond with a JSON object.`);
 
-    const attempt = async (p: string) => {
-      const { text, usage } = await this.callProvider(providerName, withJsonReminder(p), { ...opts, jsonMode: true });
-      const json = JSON.parse(extractJson(text));
-      return { result: schema.parse(json), usage };
-    };
+    const call = (p: string) => this.callProvider(providerName, withJsonReminder(p), { ...opts, jsonMode: true });
+    const parse = (text: string) => schema.parse(JSON.parse(extractJson(text)));
 
+    // Only a reply that isn't valid JSON is retried. A timeout or an outage
+    // throws from call() straight away (after the fallback provider, if one
+    // is set), instead of waiting out a second full timeout on the same prompt.
+    const first = await call(prompt);
     try {
-      return await attempt(prompt);
+      return { result: parse(first.text), usage: first.usage };
     } catch {
       const repairPrompt = `${prompt}\n\nYour previous response could not be parsed. Return ONLY a single valid JSON object matching the required shape — no markdown fences, no commentary, no trailing text.`;
-      return attempt(repairPrompt);
+      const second = await call(repairPrompt);
+      return { result: parse(second.text), usage: addUsage(first.usage, second.usage) };
     }
   }
 }

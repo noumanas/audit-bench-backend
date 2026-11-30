@@ -186,7 +186,11 @@ export class PipelineService {
       let aiResult = first.result;
       usage = addUsage(usage, first.usage);
 
+      // The independent check below already re-examines every critical/high
+      // finding, so re-running the whole review on a bigger (slower) model for
+      // the same unsure findings is skipped while that check is on.
       const needsEscalation =
+        process.env.VERIFY_SEVERE_FINDINGS === 'false' &&
         this.llm.hasEscalationModel(input.provider) &&
         aiResult.findings.some(
           (f) => f.confidence < LOW_CONFIDENCE_THRESHOLD && (f.severity === 'critical' || f.severity === 'high'),

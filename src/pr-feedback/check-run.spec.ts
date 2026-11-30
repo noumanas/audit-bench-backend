@@ -62,3 +62,25 @@ describe('merge gate', () => {
     expect(run.output.summary).toContain('- 1 high-severity security issue in the changed lines.');
   });
 });
+
+describe('progressCheckRun', () => {
+  it('shows how many files are done', () => {
+    const { progressCheckRun } = jest.requireActual<typeof import('./check-run')>('./check-run');
+    expect(progressCheckRun(12, 30)).toEqual({
+      status: 'in_progress',
+      output: {
+        title: 'Reviewing… 12 of 30 files done',
+        summary: expect.stringContaining('reviewed 12 of the 30 changed files'),
+      },
+    });
+    expect(progressCheckRun(1, 2).output.summary).toContain('reviewed 1 of the 2 changed files');
+  });
+
+  it('says the summary is being written once every file is done', () => {
+    const { progressCheckRun } = jest.requireActual<typeof import('./check-run')>('./check-run');
+    expect(progressCheckRun(30, 30).output).toEqual({
+      title: 'Reviewing… writing the summary',
+      summary: 'All 30 changed files reviewed. Audit Bench Ai is writing the summary and comments now.',
+    });
+  });
+});

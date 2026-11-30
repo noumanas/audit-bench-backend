@@ -122,6 +122,8 @@ export interface PrPublisher {
   ): Promise<void | { repeats?: RepeatStats }>;
   /** Clears any "reviewing…" status when a review couldn't finish. */
   fail?(userId: string, context: Extract<PrContext, { kind: string }>, reason: string): Promise<void>;
+  /** Updates the "reviewing…" status with how far the review has got. */
+  progress?(userId: string, context: Extract<PrContext, { kind: string }>, done: number, total: number): Promise<void>;
 }
 
 /** Signs every review summary, so readers of the PR know where it came from. */
