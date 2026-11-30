@@ -39,6 +39,8 @@ export interface Finding {
   testEvidence?: string | null;
   /** Set by the independent check of critical/high findings (audit/stage2/verify-findings.ts); absent when not checked. */
   verification?: 'confirmed' | 'uncertain';
+  /** 'tool': a deterministic local check found it; 'ai': the AI review did. Set by the pipeline. */
+  source?: 'ai' | 'tool';
 }
 
 export interface AuditResult {

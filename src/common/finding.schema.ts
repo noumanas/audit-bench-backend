@@ -45,7 +45,20 @@ export const findingSchema = z.object({
   // audit/stage2/verify-findings.ts), never taken from the reviewing model.
   // 'uncertain' findings were downgraded to medium. Absent: not checked.
   verification: z.enum(['confirmed', 'uncertain']).optional(),
+  // Set by the pipeline, never the model: 'tool' for deterministic local
+  // checks (linters, Ruff, the TypeScript compiler, pattern rules), 'ai' for
+  // the AI review. Absent on results from before it existed.
+  source: z.enum(['ai', 'tool']).optional(),
 });
+
+/** A finding the independent check withdrew, kept with its reason so a wrong withdrawal can be spotted. */
+export interface WithdrawnFinding {
+  title: string;
+  severity: string;
+  category: string;
+  line: number | null;
+  reason: string;
+}
 
 export const auditResultSchema = z.object({
   verdict: z.enum(['pass', 'needs_work', 'do_not_ship']),

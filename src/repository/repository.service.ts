@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { QuotaService } from '../quota/quota.service';
 import { PipelineService } from '../audit/pipeline.service';
-import { AuditCacheService, cacheExtraKey } from '../audit/cache.service';
+import { AuditCacheService, cacheExtraKey, withdrawnJson } from '../audit/cache.service';
 import { runStage1 } from '../audit/stage1/run-stage1';
 import { filterStage1ToRanges } from '../audit/stage1/filter-to-ranges';
 import { detectLanguage, isReviewablePath } from '../common/language';
@@ -57,7 +57,7 @@ import {
 } from '../pr-feedback/pr-insights';
 import { PrContext, PrFeedback } from '../pr-feedback/pr-feedback.types';
 import { withoutConflictingReplacements } from '../pr-feedback/inline-comment';
-import { Finding, FindingStatus, FindingStatuses, FINDING_STATUSES } from '../common/finding.schema';
+import { Finding, FindingStatus, FindingStatuses, FINDING_STATUSES, WithdrawnFinding } from '../common/finding.schema';
 import { FeedbackReason } from '../common/feedback-reason';
 import { RepoRef } from '../common/repo-ref.types';
 import { deriveRepoKey } from '../common/repo-key';
@@ -511,6 +511,7 @@ export class RepositoryService {
                   verdict: result.verdict,
                   findings: result.findings as unknown as Prisma.InputJsonValue,
                   stage1: result.stage1 as unknown as Prisma.InputJsonValue,
+                  withdrawn: withdrawnJson(result.withdrawn),
                   aiInvoked: result.aiInvoked,
                   fromCache,
                 },
@@ -771,8 +772,17 @@ export class RepositoryService {
           testEvidence: f.testEvidence ?? null,
           evidence: f.evidence ?? null,
           verification: f.verification,
+          source: f.source,
         })),
       ),
+    );
+    const withdrawn = job.files.flatMap((file) =>
+      ((Array.isArray(file.withdrawn) ? file.withdrawn : []) as unknown as WithdrawnFinding[]).map((w) => ({
+        path: file.path,
+        line: w.line,
+        title: w.title,
+        reason: w.reason,
+      })),
     );
     // Optional suggestions go in the summary only (see suggestionLines).
     const findings = all.filter((f) => f.severity !== 'info');
@@ -793,6 +803,7 @@ export class RepositoryService {
       summary: job.summary ?? '',
       findings,
       ...(suggestions.length ? { suggestions } : {}),
+      ...(withdrawn.length ? { withdrawn } : {}),
       changedRanges: (job.changedRanges ?? undefined) as PrFeedback['changedRanges'],
       scanUrl,
       // The headline must agree with the checks listed under it (and drives the merge gate).

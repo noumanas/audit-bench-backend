@@ -5,17 +5,21 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditResult } from '../common/types';
 import { LineRange } from '../common/diff-ranges';
 import { Stage1Result } from './stage1/types';
+import { WithdrawnFinding } from '../common/finding.schema';
 
 /**
  * Bumped whenever prompts, calibration or Stage 1 findings change what a
  * review returns, so results cached under the old rules aren't served as if
  * the new engine produced them. v2: context-aware review (docs/review-engine.md).
+ * v3: Ruff for Python, definitions of called code, finding source, withdrawn findings.
  */
-export const REVIEW_ENGINE_VERSION = 'engine-v2';
+export const REVIEW_ENGINE_VERSION = 'engine-v3';
 
 export interface CachedAuditResult extends AuditResult {
   stage1: Stage1Result | null;
   aiInvoked: boolean;
+  /** Findings the independent check withdrew, with its reasons. Absent when none were. */
+  withdrawn?: WithdrawnFinding[];
 }
 
 /**
@@ -82,6 +86,7 @@ export class AuditCacheService {
       findings: hit.findings as unknown as AuditResult['findings'],
       stage1: (hit.stage1 as unknown as Stage1Result) ?? null,
       aiInvoked: hit.aiInvoked,
+      withdrawn: (hit.withdrawn as unknown as WithdrawnFinding[] | null) ?? undefined,
     };
   }
 
@@ -94,6 +99,7 @@ export class AuditCacheService {
         summary: result.summary,
         findings: result.findings as unknown as Prisma.InputJsonValue,
         stage1: result.stage1 as unknown as Prisma.InputJsonValue,
+        withdrawn: withdrawnJson(result.withdrawn),
         aiInvoked: result.aiInvoked,
       },
       update: {
@@ -101,8 +107,14 @@ export class AuditCacheService {
         summary: result.summary,
         findings: result.findings as unknown as Prisma.InputJsonValue,
         stage1: result.stage1 as unknown as Prisma.InputJsonValue,
+        withdrawn: withdrawnJson(result.withdrawn),
         aiInvoked: result.aiInvoked,
       },
     });
   }
+}
+
+/** The withdrawn list for a JSON column: SQL NULL when there's nothing in it. */
+export function withdrawnJson(withdrawn: WithdrawnFinding[] | undefined) {
+  return withdrawn?.length ? (withdrawn as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
 }

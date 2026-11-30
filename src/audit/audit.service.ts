@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { QuotaService } from '../quota/quota.service';
 import { PipelineService } from './pipeline.service';
+import { withdrawnJson } from './cache.service';
 import { detectLanguage } from '../common/language';
 import { CreateAuditDto } from './dto/create-audit.dto';
 import { Prisma } from '@prisma/client';
@@ -43,6 +44,7 @@ export class AuditService {
       summary: result.summary,
       findings: result.findings as unknown as Prisma.InputJsonValue,
       stage1: result.stage1 as unknown as Prisma.InputJsonValue,
+      withdrawn: withdrawnJson(result.withdrawn),
       aiInvoked: result.aiInvoked,
       fromCache,
       inputTokens: usage.inputTokens,

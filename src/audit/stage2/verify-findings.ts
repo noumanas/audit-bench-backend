@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Finding } from '../../common/types';
+import { WithdrawnFinding } from '../../common/finding.schema';
 
 /** Lines shown either side of each finding, so the checker sees the code the claim is about. */
 const WINDOW = 20;
@@ -113,7 +114,7 @@ Return ONLY a JSON object, no markdown fences, with this exact shape:
 export interface VerificationReport {
   confirmed: number;
   uncertain: number;
-  rejected: Array<{ title: string; reason: string }>;
+  rejected: WithdrawnFinding[];
 }
 
 /**
@@ -140,7 +141,7 @@ export function applyVerification(
     if (!v) {
       findings.push(f);
     } else if (v.verdict === 'rejected') {
-      report.rejected.push({ title: f.title, reason: v.reason });
+      report.rejected.push({ title: f.title, severity: f.severity, category: f.category, line: f.line, reason: v.reason });
     } else if (v.verdict === 'uncertain') {
       report.uncertain++;
       findings.push({ ...f, severity: 'medium', confidence: Math.min(f.confidence, 0.6), verification: 'uncertain' });

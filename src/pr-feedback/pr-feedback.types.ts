@@ -61,6 +61,8 @@ export interface PrFeedbackFinding {
   evidence?: string | null;
   /** Result of the independent check of critical/high findings; absent when not checked. */
   verification?: 'confirmed' | 'uncertain';
+  /** 'tool' for a deterministic local check's finding, 'ai' for the AI review's. */
+  source?: 'ai' | 'tool';
   /** Raised before on this pull request: came back after being fixed, or survived a change to its lines. */
   repeat?: 'reappeared' | 'still_present';
 }
@@ -86,6 +88,8 @@ export interface PrFeedback {
   suggestions?: PrFeedbackFinding[];
   /** Findings left out because they were already raised on this pull request (see filterRepeatFindings). */
   notRepeated?: { open: number; dismissed: number };
+  /** Findings the independent check withdrew before posting, with its reasons: shown so a wrong withdrawal can be spotted. */
+  withdrawn?: Array<{ path: string; line: number | null; title: string; reason: string }>;
   /** GitHub PR reviews with a snapshot — conflicts, CI and blockers, rendered at the top of the summary. */
   readiness?: MergeReadiness;
   /**

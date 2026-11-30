@@ -141,7 +141,9 @@ export function inlineCommentBody(
   }
   const meta = [
     f.verification === 'confirmed' ? '✅ Confirmed by a second check' : null,
-    typeof f.confidence === 'number' ? `${Math.round(f.confidence * 100)}% confidence` : null,
+    f.source === 'tool' ? '🔧 Found by a code check, not AI' : null,
+    // A tool's finding is deterministic: a confidence score would only be decoration.
+    typeof f.confidence === 'number' && f.source !== 'tool' ? `${Math.round(f.confidence * 100)}% confidence` : null,
     // Replies and reactions are only acted on for GitHub so far.
     opts.plain ? 'Audit Bench Ai' : '💬 Reply here and Audit Bench Ai will recheck the code',
     opts.plain ? null : '👀 to acknowledge · 👍/👎 teaches it what your team wants',
