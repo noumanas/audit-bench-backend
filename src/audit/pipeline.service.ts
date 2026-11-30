@@ -14,7 +14,7 @@ import { findingFingerprint } from '../common/finding-fingerprint';
 import { buildDiffPrompt, buildFocusedPrompt } from './stage2/focused-prompt';
 import { calibrateFindings } from './stage2/calibrate';
 import { SEVERE, applyVerification, buildVerifyPrompt, verifyResultSchema } from './stage2/verify-findings';
-import { DEFAULT_THRESHOLDS, ReviewThresholds, isDefaultThresholds } from '../common/review-thresholds';
+import { DEFAULT_THRESHOLDS, ReviewThresholds, isDefaultThresholds, toolEnabled } from '../common/review-thresholds';
 
 export interface PipelineInput {
   filename: string;
@@ -266,7 +266,8 @@ export class PipelineService {
     diffReview: boolean,
   ): Promise<{ findings: Finding[]; changed: boolean; withdrawn: WithdrawnFinding[]; usage?: TokenUsage }> {
     const severe = findings.filter((f) => SEVERE.has(f.severity));
-    if (!severe.length || process.env.VERIFY_SEVERE_FINDINGS === 'false') return { findings, changed: false, withdrawn: [] };
+    const off = process.env.VERIFY_SEVERE_FINDINGS === 'false' || !toolEnabled(input.thresholds, 'second-check');
+    if (!severe.length || off) return { findings, changed: false, withdrawn: [] };
     try {
       const prompt = buildVerifyPrompt({
         filename: input.filename,

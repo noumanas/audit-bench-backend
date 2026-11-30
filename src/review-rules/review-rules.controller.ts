@@ -5,7 +5,9 @@ import { RequestUser } from '../auth/types';
 import { ReviewRulesService } from './review-rules.service';
 import { CreateReviewRuleDto, UpdateReviewRuleDto } from './dto/review-rule.dto';
 import { UpdateReviewSettingsDto } from './dto/review-settings.dto';
-import { DEFAULT_THRESHOLDS, THRESHOLD_LIMITS } from '../common/review-thresholds';
+import { DEFAULT_THRESHOLDS, REVIEW_TOOLS, THRESHOLD_LIMITS } from '../common/review-thresholds';
+import { ruffAvailable } from '../audit/stage1/ruff-check';
+import { isSemgrepInstalled } from '../audit/stage1/semgrep-check';
 import { FEEDBACK_REASONS, FeedbackReason } from '../common/feedback-reason';
 
 @Controller('review-rules')
@@ -42,7 +44,15 @@ export class ReviewRulesController {
   /** How strict reviews are for this team or account, with the defaults and allowed ranges for the form. */
   @Get('settings')
   async settings(@CurrentUser() user: RequestUser) {
-    return { thresholds: await this.rules.thresholds(user), defaults: DEFAULT_THRESHOLDS, limits: THRESHOLD_LIMITS };
+    const [thresholds, ruff, semgrep] = await Promise.all([this.rules.thresholds(user), ruffAvailable(), isSemgrepInstalled()]);
+    return {
+      thresholds,
+      defaults: DEFAULT_THRESHOLDS,
+      limits: THRESHOLD_LIMITS,
+      tools: REVIEW_TOOLS,
+      // Tools that are external programs: switching one on does nothing if the server doesn't have it.
+      installed: { ruff, semgrep },
+    };
   }
 
   @Patch('settings')
