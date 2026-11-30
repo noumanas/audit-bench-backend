@@ -579,6 +579,47 @@ export const BENCHMARK_CASES: BenchmarkCase[] = [
       changed: [{ start: lineOf(code, 'def evaluate'), end: code.split('\n').length }],
     };
   })(),
+  (() => {
+    // The change is at the top of the handler; the finally that resets the
+    // loading state is more than 8 lines below it. Reported as "loading
+    // state never reset" when the review saw only a window around the change.
+    const code = lines(
+      "import { useState } from 'react';",
+      "import { fixAll, recheck } from './api';",
+      '',
+      'export function useFixAll(path: string) {',
+      '  const [busy, setBusy] = useState(false);',
+      '  const [error, setError] = useState<string | null>(null);',
+      '  const [notice, setNotice] = useState<string | null>(null);',
+      '',
+      '  const run = async (content: string) => {',
+      '    setBusy(true);',
+      '    setError(null);',
+      '    setNotice(null);',
+      '    try {',
+      '      const r = await fixAll(path, content);',
+      '      setNotice(r.explanation);',
+      "      if (r.validation?.status === 'failed') return;",
+      '      try {',
+      '        await recheck(path, r.fixedCode);',
+      '      } catch {',
+      "        setError('Re-check failed.');",
+      '      }',
+      '    } catch {',
+      "      setError('Fix failed.');",
+      '    } finally {',
+      '      setBusy(false);',
+      '    }',
+      '  };',
+      '',
+      '  return { busy, error, notice, run };',
+      '}',
+    );
+    return {
+      ...c('fp-finally-outside-window', 'Clean: the cleanup sits in a finally below the change', 'src/hooks/useFixAll.ts', code, []),
+      changed: [{ start: lineOf(code, 'setNotice(null);'), end: lineOf(code, "if (r.validation?.status === 'failed') return;") }],
+    };
+  })(),
 ];
 
 /**

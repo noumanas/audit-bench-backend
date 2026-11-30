@@ -171,6 +171,7 @@ export class PipelineService {
             repoContext: input.repoContext,
             focusAreas: input.focusAreas,
             teamRules: input.teamRules,
+            functions: stage1.functions,
           })
         : buildFocusedPrompt({
             filename: input.filename,

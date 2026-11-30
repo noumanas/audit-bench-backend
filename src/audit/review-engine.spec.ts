@@ -238,6 +238,49 @@ describe('Prompts carry the review rules', () => {
   });
 });
 
+describe('PR review prompt shows the whole function around a change', () => {
+  // Reported false positive: a "missing cleanup" finding because the
+  // finally block sat one line past the 8-line context window.
+  const code = Array.from({ length: 60 }, (_, i) => `line${i + 1}();`).join('\n');
+  const at = (n: number) => `| line${n}();`;
+
+  it('widens the window to the enclosing function', () => {
+    const prompt = buildDiffPrompt({
+      filename: 'a.tsx',
+      code,
+      changedRanges: [{ start: 12, end: 14 }],
+      functions: [
+        { startLine: 1, endLine: 60 }, // the component: 60 lines, short enough to show whole
+        { startLine: 10, endLine: 40 }, // the handler the change sits in
+      ],
+    });
+    expect(prompt).toContain(at(40));
+    expect(prompt).toContain(at(1));
+  });
+
+  it('keeps the usual window for a function too long to show whole', () => {
+    const long = Array.from({ length: 400 }, (_, i) => `line${i + 1}();`).join('\n');
+    const prompt = buildDiffPrompt({
+      filename: 'a.tsx',
+      code: long,
+      changedRanges: [{ start: 100, end: 102 }],
+      functions: [
+        { startLine: 1, endLine: 400 },
+        { startLine: 95, endLine: 130 },
+      ],
+    });
+    expect(prompt).toContain(at(130));
+    expect(prompt).toContain(at(92));
+    expect(prompt).not.toContain(at(91));
+    expect(prompt).not.toContain(at(131));
+  });
+
+  it('tells the model not to assume what hidden code does', () => {
+    const prompt = buildDiffPrompt({ filename: 'a.ts', code, changedRanges: [{ start: 1, end: 1 }] });
+    expect(prompt).toContain('Never report that something is missing');
+  });
+});
+
 describe('Finding schema stays backward compatible', () => {
   it('accepts a result stored before the evidence fields existed', () => {
     const old = { verdict: 'pass', summary: 's', findings: [{ ...finding(), category: 'Testing' }] };
