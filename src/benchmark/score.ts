@@ -49,6 +49,8 @@ export interface CaseResult {
   clean: boolean;
   caught: string[];
   missed: string[];
+  /** Medium-or-worse findings with a line: the ones scored. */
+  reported: number;
   /** Medium-or-worse findings that don't match a seeded bug (on a clean case, every one). */
   falsePositives: ReportedFinding[];
   /** Everything the review reported, at any severity, so a miss can be diagnosed. */
@@ -83,6 +85,7 @@ export function scoreCase(c: BenchmarkCase, findings: ReportedFinding[]): CaseRe
     clean: c.bugs.length === 0,
     caught,
     missed,
+    reported: serious.length,
     falsePositives,
     findings: findings.map(({ line, endLine, severity, title }) => ({ line, endLine, severity, title })),
   };
@@ -94,6 +97,7 @@ export function summarize(results: CaseResult[]) {
   const cleanCases = results.filter((r) => r.clean);
   const flaggedClean = cleanCases.filter((r) => r.falsePositives.length > 0).length;
   const falsePositives = results.reduce((n, r) => n + r.falsePositives.length, 0);
+  const reported = results.reduce((n, r) => n + (r.reported ?? 0), 0);
   return {
     bugs,
     caught,
@@ -103,6 +107,9 @@ export function summarize(results: CaseResult[]) {
     /** Share of clean changes that got at least one medium-or-worse finding. */
     cleanFalseAlarmRate: cleanCases.length ? flaggedClean / cleanCases.length : 0,
     falsePositives,
+    reported,
+    /** Share of medium-or-worse findings that point at a seeded bug: how often a finding is right. */
+    precision: reported ? (reported - falsePositives) / reported : null,
   };
 }
 

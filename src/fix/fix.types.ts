@@ -1,5 +1,6 @@
 import { Verdict } from '@prisma/client';
 import { Finding } from '../common/finding.schema';
+import { FixValidation } from './fix-validation';
 
 export interface CommitFixResult {
   commitUrl: string;
@@ -22,4 +23,6 @@ export interface AiFixResult {
   fixedCode: string;
   /** 1-2 sentence summary of what changed, shown to the user before they commit. */
   explanation: string;
+  /** Automatic checks run on fixedCode before it is shown: see fix-validation.ts. */
+  validation: FixValidation;
 }

@@ -75,10 +75,10 @@ export function stage1ToFindings(stage1: Stage1Result, thresholds: ReviewThresho
     findings.push({
       severity: p.severity === 'error' ? 'high' : 'medium',
       category: 'Security',
-      title: `Python check: ${p.ruleId}`,
+      title: p.title ?? `Python check: ${p.ruleId}`,
       line: p.line || null,
       description: p.message,
-      rootCause: 'Python local audit matched a risky pattern.',
+      rootCause: `Matched the local rule ${p.ruleId}.`,
       suggestedFix: 'Review the code path and replace the risky pattern with a safer alternative.',
       examplePatch: null,
       confidence: p.severity === 'error' ? 0.9 : 0.75,

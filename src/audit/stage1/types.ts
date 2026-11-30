@@ -20,6 +20,8 @@ export interface LintFinding {
 export interface PythonFinding {
   line: number;
   ruleId: string;
+  /** Plain-language title. Absent on results cached before titles existed. */
+  title?: string;
   message: string;
   severity: 'warning' | 'error';
 }

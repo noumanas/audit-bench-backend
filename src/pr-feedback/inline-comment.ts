@@ -102,6 +102,13 @@ export function inlineCommentBody(
   const lines = [...(opts.plain ? [] : [FINDING_MARKER]), `**${header}**`, '', `**${f.title}**`, '', f.description];
   if (f.repeat === 'reappeared') lines.splice(lines.length - 1, 0, '> ♻️ This was marked fixed earlier on this pull request and is back.', '');
   if (f.repeat === 'still_present') lines.splice(lines.length - 1, 0, '> 🔁 These lines changed since this was first raised, and the issue is still there.', '');
+  if (f.verification === 'uncertain') {
+    lines.push(
+      '',
+      "> ⚠️ **Needs review:** a second check couldn't confirm this from the code it could see, so it was lowered to medium. Check it before acting on it.",
+    );
+  }
+  if (f.evidence) lines.push('', `**Evidence:** ${f.evidence}`);
   if (f.rootCause) lines.push('', `**Why it happens:** ${f.rootCause}`);
   if (f.failureScenario) lines.push('', `**When it breaks:** ${f.failureScenario}`);
   if (f.testEvidence) lines.push('', `**Tests:** ${f.testEvidence}`);
@@ -133,6 +140,7 @@ export function inlineCommentBody(
     lines.push('', `${fence}${ANALYZABLE_EXTENSIONS.has(ext) ? ext : ''}`, f.examplePatch.trimEnd(), fence);
   }
   const meta = [
+    f.verification === 'confirmed' ? '✅ Confirmed by a second check' : null,
     typeof f.confidence === 'number' ? `${Math.round(f.confidence * 100)}% confidence` : null,
     // Replies and reactions are only acted on for GitHub so far.
     opts.plain ? 'Audit Bench Ai' : '💬 Reply here and Audit Bench Ai will recheck the code',

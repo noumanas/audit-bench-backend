@@ -41,6 +41,10 @@ export const findingSchema = z.object({
   evidence: z.string().nullable().optional(),
   failureScenario: z.string().nullable().optional(),
   testEvidence: z.string().nullable().optional(),
+  // Set only by the independent check of critical/high findings (see
+  // audit/stage2/verify-findings.ts), never taken from the reviewing model.
+  // 'uncertain' findings were downgraded to medium. Absent: not checked.
+  verification: z.enum(['confirmed', 'uncertain']).optional(),
 });
 
 export const auditResultSchema = z.object({

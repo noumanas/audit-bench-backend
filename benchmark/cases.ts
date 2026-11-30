@@ -1,4 +1,4 @@
-import { BenchmarkCase, RecheckCase } from '../src/benchmark/score';
+import { BenchmarkCase, lineOf, RecheckCase } from '../src/benchmark/score';
 
 const lines = (...l: string[]) => l.join('\n');
 const all = (code: string) => [{ start: 1, end: code.split('\n').length }];
@@ -483,6 +483,102 @@ export const BENCHMARK_CASES: BenchmarkCase[] = [
       'src/pricing/discount.ts:4 | return price;',
     ),
   },
+
+  // Reported false positives. Each is code a developer told us we flagged
+  // wrongly; they must stay clean. Add every new report here, then fix the
+  // detection or the prompt and rerun the whole benchmark.
+  c(
+    'fp-pytorch-eval',
+    'Clean: PyTorch model.eval() is not the eval() built-in',
+    'src/training/loop.py',
+    lines(
+      'import torch',
+      'from torch import nn',
+      '',
+      '',
+      'def train_one_epoch(model: nn.Module, loader, optimizer, loss_fn, device) -> float:',
+      '    model.train()',
+      '    total_loss = 0.0',
+      '    for inputs, targets in loader:',
+      '        inputs, targets = inputs.to(device), targets.to(device)',
+      '        optimizer.zero_grad()',
+      '        loss = loss_fn(model(inputs), targets)',
+      '        loss.backward()',
+      '        optimizer.step()',
+      '        total_loss += loss.item()',
+      '    return total_loss / max(len(loader), 1)',
+      '',
+      '',
+      '@torch.no_grad()',
+      'def validate(model: nn.Module, loader, loss_fn, device) -> float:',
+      '    model.eval()',
+      '    total_loss = 0.0',
+      '    for inputs, targets in loader:',
+      '        inputs, targets = inputs.to(device), targets.to(device)',
+      '        total_loss += loss_fn(model(inputs), targets).item()',
+      '    return total_loss / max(len(loader), 1)',
+    ),
+    [],
+  ),
+  c(
+    'fp-update-not-sql',
+    'Clean: an ORM update method is not SQL injection',
+    'src/profile/profile.service.ts',
+    lines(
+      "import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';",
+      "import { PrismaService } from '../prisma/prisma.service';",
+      "import { UpdateProfileDto } from './dto';",
+      '',
+      '@Injectable()',
+      'export class ProfileService {',
+      '  constructor(private readonly prisma: PrismaService) {}',
+      '',
+      '  async update(userId: string, profileId: string, dto: UpdateProfileDto) {',
+      '    const profile = await this.prisma.profile.findUnique({ where: { id: profileId } });',
+      '    if (!profile) throw new NotFoundException();',
+      '    if (profile.userId !== userId) throw new ForbiddenException();',
+      '    return this.prisma.profile.update({',
+      '      where: { id: profileId },',
+      '      data: { displayName: dto.displayName, bio: dto.bio },',
+      '    });',
+      '  }',
+      '}',
+    ),
+    [],
+  ),
+  (() => {
+    // The pull request only touches evaluate(); setup_seed() is upstream code
+    // it didn't change, so nothing in it belongs in this review.
+    const code = lines(
+      'import random',
+      'import numpy as np',
+      'import torch',
+      '',
+      '',
+      'def setup_seed(seed):',
+      '    random.seed(seed)',
+      '    np.random.seed(seed)',
+      '    torch.manual_seed(seed)',
+      '    torch.backends.cudnn.benchmark = True',
+      '',
+      '',
+      'def evaluate(model, loader, device):',
+      '    model.eval()',
+      '    correct = 0',
+      '    total = 0',
+      '    with torch.no_grad():',
+      '        for inputs, labels in loader:',
+      '            inputs, labels = inputs.to(device), labels.to(device)',
+      '            preds = model(inputs).argmax(dim=1)',
+      '            correct += (preds == labels).sum().item()',
+      '            total += labels.size(0)',
+      '    return correct / total if total else 0.0',
+    );
+    return {
+      ...c('fp-untouched-upstream', 'Clean: nothing reported in upstream code the PR did not change', 'utils/metrics.py', code, []),
+      changed: [{ start: lineOf(code, 'def evaluate'), end: code.split('\n').length }],
+    };
+  })(),
 ];
 
 /**

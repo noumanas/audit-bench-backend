@@ -386,7 +386,7 @@ const CHECKS: CheckDef[] = [
     run: (ctx) => {
       if (!ctx.hasStage1) return { status: 'not_assessed', detail: NOT_ANALYZED };
       const hits = [
-        ...hitEvidence(rules(ctx, ['python/no-eval', 'python/no-exec', 'python/no-os-system', 'python/subprocess-review'])),
+        ...hitEvidence(rules(ctx, ['python/no-eval', 'python/no-exec', 'python/no-os-system', 'python/subprocess-shell'])),
         ...findingEvidence(securityFindings(ctx, /\b(command|code|template)?\s*injection|eval\(|exec\(|os\.system|shell/i).filter((f) => !/sql/i.test(f.title))),
       ];
       return zeroOf(hits, (e) => e, 'injection-prone call', 'No eval/exec/shell-execution patterns detected.');
@@ -400,7 +400,7 @@ const CHECKS: CheckDef[] = [
     businessImpact: 'SQL injection is the most common route to bulk customer-data theft.',
     run: (ctx) => {
       if (!ctx.hasStage1) return { status: 'not_assessed', detail: NOT_ANALYZED };
-      const hits = [...hitEvidence(rules(ctx, ['python/sqlalchemy-review'])), ...findingEvidence(securityFindings(ctx, /sql/i))];
+      const hits = [...hitEvidence(rules(ctx, ['python/sql-string-build'])), ...findingEvidence(securityFindings(ctx, /sql/i))];
       return zeroOf(hits, (e) => e, 'SQL injection signal', 'No raw or string-built SQL flagged.');
     },
   },

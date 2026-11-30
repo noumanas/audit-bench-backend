@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { LlmService } from '../llm/llm.service';
 import { AuditCacheService, CachedAuditResult, cacheExtraKey } from './cache.service';
 import { auditResultSchema } from '../common/finding.schema';
-import { AuditResult, LlmProviderName, TokenUsage, ZERO_USAGE, addUsage } from '../common/types';
+import { AuditResult, Finding, LlmProviderName, TokenUsage, ZERO_USAGE, addUsage } from '../common/types';
 import { verdictForSeverities, worstVerdict } from '../common/verdict';
 import { LineRange, overlapsAny } from '../common/diff-ranges';
 import { withoutSourceCode } from './stage1/types';
@@ -13,6 +13,7 @@ import { filterStage1ToRanges } from './stage1/filter-to-ranges';
 import { findingFingerprint } from '../common/finding-fingerprint';
 import { buildDiffPrompt, buildFocusedPrompt } from './stage2/focused-prompt';
 import { calibrateFindings } from './stage2/calibrate';
+import { SEVERE, applyVerification, buildVerifyPrompt, verifyResultSchema } from './stage2/verify-findings';
 import { DEFAULT_THRESHOLDS, ReviewThresholds, isDefaultThresholds } from '../common/review-thresholds';
 
 export interface PipelineInput {
@@ -207,8 +208,10 @@ export class PipelineService {
       // only when the team wants them. Audits and scans never carry them, so
       // clients that predate "info" (the VS Code extension, the CLI) never see one.
       const allowInfo = diffReview && thresholds.optionalSuggestions;
+      // "verification" is ours to set (below), never the reviewing model's.
+      const reviewed = aiResult.findings.map((f) => ({ ...f, verification: undefined }));
       const { findings: calibrated, report } = calibrateFindings(
-        allowInfo ? aiResult.findings : aiResult.findings.filter((f) => f.severity !== 'info'),
+        allowInfo ? reviewed : reviewed.filter((f) => f.severity !== 'info'),
         thresholds,
       );
       if (report.unsupported || report.downgraded || report.duplicates) {
@@ -216,9 +219,15 @@ export class PipelineService {
           `Calibrated ${input.filename}: ${report.unsupported} withheld (low confidence), ${report.downgraded} downgraded, ${report.duplicates} merged`,
         );
       }
-      const aiFindings = keep(calibrated);
+      const kept = keep(calibrated);
+      const verified = await this.verifySevere(input, kept, diffReview);
+      if (verified.usage) usage = addUsage(usage, verified.usage);
+      const aiFindings = verified.findings;
       const untouched =
-        aiFindings.length === aiResult.findings.length && !report.downgraded && !report.duplicates;
+        aiFindings.length === aiResult.findings.length &&
+        !report.downgraded &&
+        !report.duplicates &&
+        !verified.changed;
       const findings = [...baseFindings, ...aiFindings];
       result = {
         // If calibration or the team's rules changed anything, judge what's left rather than the AI's verdict on all of it.
@@ -237,5 +246,42 @@ export class PipelineService {
     result = { ...result, stage1: result.stage1 ? withoutSourceCode(result.stage1) : result.stage1 };
     await this.cache.store(hash, result);
     return { result, fromCache: false, usage };
+  }
+
+  /**
+   * The independent check of critical and high findings (verify-findings.ts):
+   * one extra AI call per file, and only when the review found something
+   * severe, which is where a wrong finding hurts most. Turn it off with
+   * VERIFY_SEVERE_FINDINGS=false. If the check fails, the findings stand.
+   */
+  private async verifySevere(
+    input: PipelineInput,
+    findings: Finding[],
+    diffReview: boolean,
+  ): Promise<{ findings: Finding[]; changed: boolean; usage?: TokenUsage }> {
+    const severe = findings.filter((f) => SEVERE.has(f.severity));
+    if (!severe.length || process.env.VERIFY_SEVERE_FINDINGS === 'false') return { findings, changed: false };
+    try {
+      const prompt = buildVerifyPrompt({
+        filename: input.filename,
+        language: input.language,
+        code: input.code,
+        findings: severe,
+        changedRanges: diffReview ? input.changedLineRanges : undefined,
+        relatedContext: input.relatedContext,
+      });
+      const { result, usage } = await this.llm.completeStructured(input.provider, prompt, verifyResultSchema);
+      const { findings: out, report } = applyVerification(findings, severe, result.results);
+      if (report.rejected.length || report.uncertain) {
+        this.logger.log(
+          `Verified ${input.filename}: ${report.confirmed} confirmed, ${report.uncertain} uncertain (downgraded), ${report.rejected.length} rejected` +
+            (report.rejected.length ? ` [${report.rejected.map((r) => `${r.title}: ${r.reason}`).join(' | ')}]` : ''),
+        );
+      }
+      return { findings: out, changed: report.rejected.length > 0 || report.uncertain > 0, usage };
+    } catch (err) {
+      this.logger.warn(`Verification of ${input.filename} failed, keeping findings as reviewed: ${(err as Error).message}`);
+      return { findings, changed: false };
+    }
   }
 }

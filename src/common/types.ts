@@ -37,6 +37,8 @@ export interface Finding {
   failureScenario?: string | null;
   /** What the tests shown to the reviewer say about this case, or null when none were shown. */
   testEvidence?: string | null;
+  /** Set by the independent check of critical/high findings (audit/stage2/verify-findings.ts); absent when not checked. */
+  verification?: 'confirmed' | 'uncertain';
 }
 
 export interface AuditResult {

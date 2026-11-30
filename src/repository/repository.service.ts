@@ -712,6 +712,8 @@ export class RepositoryService {
           confidence: f.confidence,
           failureScenario: f.failureScenario ?? null,
           testEvidence: f.testEvidence ?? null,
+          evidence: f.evidence ?? null,
+          verification: f.verification,
         })),
       ),
     );

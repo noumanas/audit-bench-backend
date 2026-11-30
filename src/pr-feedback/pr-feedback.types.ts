@@ -57,6 +57,10 @@ export interface PrFeedbackFinding {
   failureScenario?: string | null;
   /** What the repository's tests say about this case. */
   testEvidence?: string | null;
+  /** The code that shows the problem, citing lines (from the review). */
+  evidence?: string | null;
+  /** Result of the independent check of critical/high findings; absent when not checked. */
+  verification?: 'confirmed' | 'uncertain';
   /** Raised before on this pull request: came back after being fixed, or survived a change to its lines. */
   repeat?: 'reappeared' | 'still_present';
 }

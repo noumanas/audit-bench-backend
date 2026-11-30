@@ -108,6 +108,7 @@ async function main() {
     `- **Catch rate:** ${s.caught}/${s.bugs} seeded bugs (${Math.round(s.catchRate * 100)}%)`,
     `- **False alarms on clean changes:** ${s.flaggedClean}/${s.cleanCases} (${Math.round(s.cleanFalseAlarmRate * 100)}%)`,
     `- **Medium-or-worse findings not matching a seeded bug:** ${s.falsePositives}`,
+    `- **Precision:** ${s.precision === null ? 'no findings' : `${s.reported - s.falsePositives}/${s.reported} findings pointed at a real bug (${Math.round(s.precision * 100)}%)`}`,
     '',
     'A bug counts as caught when a medium, high or critical finding lands within 3 lines of it.',
     '',
@@ -125,7 +126,7 @@ async function main() {
     ...rechecks.map((r) => `| ${r.title} | ${r.passed ? '✅' : '❌'} ${r.status} | ${r.expected.join(' or ')} |`),
   ].join('\n');
   fs.writeFileSync(path.join(outDir, `${file}.md`), md);
-  console.log(`\nCatch rate ${Math.round(s.catchRate * 100)}% · false alarms on clean changes ${Math.round(s.cleanFalseAlarmRate * 100)}% · report: benchmark/results/${file}.md`);
+  console.log(`\nCatch rate ${Math.round(s.catchRate * 100)}% · precision ${s.precision === null ? 'n/a' : `${Math.round(s.precision * 100)}%`} · false alarms on clean changes ${Math.round(s.cleanFalseAlarmRate * 100)}% · report: benchmark/results/${file}.md`);
 }
 
 main().catch((err) => {

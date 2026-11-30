@@ -51,6 +51,21 @@ describe('inlineCommentBody', () => {
     );
   });
 
+  it('shows the evidence and a confirmed second check', () => {
+    const body = inlineCommentBody({ ...finding, evidence: 'line 233 only stubs the 200 response', verification: 'confirmed' });
+    expect(body).toContain('**Evidence:** line 233 only stubs the 200 response');
+    expect(body.indexOf('**Evidence:**')).toBeLessThan(body.indexOf('**Why it happens:**'));
+    expect(body.trim().split('\n').pop()).toMatch(/^<sub>✅ Confirmed by a second check · 82% confidence/);
+  });
+
+  it('marks a finding the second check could not confirm', () => {
+    const body = inlineCommentBody({ ...finding, verification: 'uncertain' });
+    expect(body).toContain("> ⚠️ **Needs review:** a second check couldn't confirm this");
+    expect(body).not.toContain('Confirmed by a second check');
+    // The headline still parses, so reactions and replies keep working.
+    expect(parseFindingComment(body)).toEqual({ category: 'Testing', title: 'Auth-link failures lack tests' });
+  });
+
   it('fences a patch that itself contains backticks', () => {
     const body = inlineCommentBody({ ...finding, examplePatch: 'const s = ```x```;' });
     expect(body).toContain('````mjs\nconst s = ```x```;\n````');
