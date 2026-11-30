@@ -689,17 +689,23 @@ export class RepositoryService {
     let done = 0;
     let last = Date.now();
     let inFlight: Promise<void> = Promise.resolve();
+    // Progress is a courtesy: a failed update is logged and never rejects,
+    // so it can't break later updates or fail a review whose files all passed.
+    const send = (n: number) =>
+      this.prFeedback.progress(job.userId, context, n, total).catch((err: unknown) => {
+        this.logger.warn(`Progress update failed for scan ${jobId}: ${(err as Error).message}`);
+      });
     return {
       fileDone: () => {
         done++;
         if (done >= total || Date.now() - last < 15_000) return;
         last = Date.now();
         const n = done;
-        inFlight = inFlight.then(() => this.prFeedback.progress(job.userId, context, n, total));
+        inFlight = inFlight.then(() => send(n));
       },
       allFilesDone: async () => {
         await inFlight;
-        await this.prFeedback.progress(job.userId, context, total, total);
+        await send(total);
       },
       settle: () => inFlight,
     };
