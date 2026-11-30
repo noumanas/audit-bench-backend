@@ -110,6 +110,8 @@ Write every finding in plain, simple language — this is read by developers at 
 /** Context lines shown either side of each changed hunk, and the most a single file sends. */
 const DIFF_CONTEXT_LINES = 8;
 const MAX_DIFF_PROMPT_LINES = 600;
+/** A function up to this long is shown whole when the change touches it. */
+const MAX_WHOLE_FUNCTION_LINES = 150;
 
 export interface DiffPromptOptions {
   filename: string;
@@ -122,6 +124,8 @@ export interface DiffPromptOptions {
   focusAreas?: string[];
   /** The team's own rules and learned suppressions, as prompt text (see rulesPromptText). */
   teamRules?: string;
+  /** Function boundaries in the file (Stage 1): a change inside one shows the whole function. */
+  functions?: Array<{ startLine: number; endLine: number }>;
 }
 
 /**
@@ -141,8 +145,17 @@ export function buildDiffPrompt(opts: DiffPromptOptions): string {
   // Merge the hunks once context is added, so overlapping windows print once.
   const windows: Array<{ from: number; to: number }> = [];
   for (const r of [...opts.changedRanges].sort((a, b) => a.start - b.start)) {
-    const from = Math.max(1, r.start - DIFF_CONTEXT_LINES);
-    const to = Math.min(lines.length, r.end + DIFF_CONTEXT_LINES);
+    let from = Math.max(1, r.start - DIFF_CONTEXT_LINES);
+    let to = Math.min(lines.length, r.end + DIFF_CONTEXT_LINES);
+    // The whole function around the change, so the review sees its cleanup,
+    // finally blocks and early returns instead of judging a cut-off fragment.
+    for (const f of opts.functions ?? []) {
+      const size = f.endLine - f.startLine + 1;
+      if (f.startLine <= r.end && f.endLine >= r.start && size <= MAX_WHOLE_FUNCTION_LINES) {
+        from = Math.max(1, Math.min(from, f.startLine));
+        to = Math.min(lines.length, Math.max(to, f.endLine));
+      }
+    }
     const last = windows[windows.length - 1];
     if (last && from <= last.to + 1) last.to = Math.max(last.to, to);
     else windows.push({ from, to });
@@ -175,6 +188,8 @@ ${REVIEW_RULES}
 
 Return ONLY a JSON object, no markdown fences, no preamble, with this exact shape:
 ${responseShape(true)}
+
+Code outside the windows shown exists but is hidden from you. Never report that something is missing (a check, cleanup, a finally block, error handling, a reset of state) unless the whole function is shown; if a window cuts a function off, assume nothing about the hidden part.
 
 Comment only on the changed (">") lines, and only on real, specific problems a careful reviewer would raise: bugs, missed edge cases, security issues, broken error handling, performance traps, or changes that clearly need a test. Don't comment on style or formatting, don't restate what the code does, and don't invent problems. If the change looks correct, return an empty findings array with verdict "pass". Point "line" (and "endLine" for a multi-line problem) at the exact changed lines.
 
