@@ -95,7 +95,19 @@ export function inProgressCheckRun(headSha: string) {
     started_at: new Date().toISOString(),
     output: {
       title: 'Reviewing…',
-      summary: 'Audit Bench Ai is reviewing the changes in this commit. This usually takes 1–2 minutes.',
+      summary:
+        'Audit Bench Ai is reviewing the changes in this commit. Small pull requests usually take 1–2 minutes; larger ones take longer, and progress shows here.',
+    },
+  };
+}
+
+/** The in-progress check's text once files are being reviewed. */
+export function progressCheckRun(done: number, total: number) {
+  return {
+    status: 'in_progress' as const,
+    output: {
+      title: `Reviewing… ${done} of ${total} files done`,
+      summary: `Audit Bench Ai has reviewed ${done} of the ${total} changed file${total === 1 ? '' : 's'} it checks in this commit. The summary and comments are posted when it finishes.`,
     },
   };
 }

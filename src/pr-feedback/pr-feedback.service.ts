@@ -54,4 +54,15 @@ export class PrFeedbackService {
       this.logger.warn(`Couldn't clear the review status for ${context.kind}: ${(err as Error).message}`);
     }
   }
+
+  /** How far a review has got, shown on its "reviewing…" status. Best effort: never throws. */
+  async progress(userId: string, context: PrContext, done: number, total: number): Promise<void> {
+    const publisher = this.publishers.get(context.kind);
+    if (!publisher?.progress) return;
+    try {
+      await publisher.progress(userId, context as any, done, total);
+    } catch {
+      // A progress update is a courtesy; the review carries on.
+    }
+  }
 }

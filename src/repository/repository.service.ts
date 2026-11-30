@@ -466,11 +466,13 @@ export class RepositoryService {
     try {
       await this.prisma.scanJob.update({ where: { id: jobId }, data: { status: 'processing' } });
 
-      const limit = pLimit(5);
+      // Files are reviewed in parallel: each waits mostly on the AI, not on CPU.
+      const limit = pLimit(Math.max(1, Math.floor(Number(this.config.get('REVIEW_CONCURRENCY'))) || 8));
       let filesFromCache = 0;
       let filesAiSkipped = 0;
       let anyFreshAiInvoked = false;
       const failures: Array<{ path: string; reason: string }> = [];
+      const progress = await this.progressReporter(jobId, files.length);
 
       const results = await Promise.all(
         files.map((file) =>
@@ -511,10 +513,12 @@ export class RepositoryService {
                 where: { id: jobId },
                 data: { filesScanned: { increment: 1 } },
               });
+              progress();
               return { path: file.path, result, usage };
             } catch (err) {
               this.logger.warn(`Skipping ${file.path}: ${(err as Error).message}`);
               failures.push({ path: file.path, reason: reviewFailureReason(err) });
+              progress();
               return null;
             }
           }),
@@ -658,6 +662,26 @@ export class RepositoryService {
         );
       }
     }
+  }
+
+  /**
+   * For a pull request review of more than a few files: a callback to run as
+   * each file finishes, which shows "N of M files done" on the PR's
+   * in-progress check at most every 15 seconds. A no-op for anything else.
+   */
+  private async progressReporter(jobId: string, total: number): Promise<() => void> {
+    if (total <= 3) return () => undefined;
+    const job = await this.prisma.scanJob.findUnique({ where: { id: jobId }, select: { userId: true, prContext: true } });
+    const context = job?.prContext as unknown as PrContext | null;
+    if (!job || !context) return () => undefined;
+    let done = 0;
+    let last = Date.now();
+    return () => {
+      done++;
+      if (done === total || Date.now() - last < 15_000) return;
+      last = Date.now();
+      void this.prFeedback.progress(job.userId, context, done, total);
+    };
   }
 
   async republishPrFeedback(actor: WorkspaceActor, id: string) {

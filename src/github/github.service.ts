@@ -28,7 +28,7 @@ import {
   CHECK_NAME,
   buildCheckRun,
   checkConclusion,
-  inProgressCheckRun,
+  inProgressCheckRun, progressCheckRun,
   stoppedCheckRun,
 } from '../pr-feedback/check-run';
 import { GithubPull, fetchCiChecks, refetchIfMergeabilityPending, toPrSnapshot } from '../common/github-pr-snapshot';
@@ -330,6 +330,15 @@ export class GithubService implements OnModuleInit, PrPublisher {
     if (!filesRes.ok) throw new BadRequestException(`GitHub rejected the request (${filesRes.status})`);
     const rawFiles: any[] = await filesRes.json();
 
+    // The repository snapshot (for caller context) and CI results don't
+    // depend on the file contents, so they download while the files do.
+    const repoFilesPromise = opts.withRepoContext
+      ? this.repoFilesForContext(auth, owner, repo, headSha, pr.base.repo.size)
+      : Promise.resolve(undefined);
+    const ciPromise = opts.withSnapshot
+      ? fetchCiChecks(this.authHeaders(token), owner, repo, headSha)
+      : Promise.resolve(undefined);
+
     // Fetched in parallel, a few at a time: one by one, a PR touching dozens
     // of files waits on dozens of round trips; all at once trips GitHub's
     // secondary rate limits. Order is kept.
@@ -359,14 +368,12 @@ export class GithubService implements OnModuleInit, PrPublisher {
           owner,
           repo,
           pullNumber,
-          await fetchCiChecks(this.authHeaders(token), owner, repo, headSha),
+          (await ciPromise)!,
           files.length,
           rawFiles.length,
         )
       : undefined;
-    const repoFiles = opts.withRepoContext
-      ? await this.repoFilesForContext(auth, owner, repo, headSha, pr.base.repo.size)
-      : undefined;
+    const repoFiles = await repoFilesPromise;
     return { files, headSha, url: pr.html_url, headRef: pr.head.ref, baseRef: pr.base.ref, snapshot, repoFiles };
   }
 
@@ -640,6 +647,18 @@ export class GithubService implements OnModuleInit, PrPublisher {
       // Status is a courtesy; the review itself carries on.
     }
     return undefined;
+  }
+
+  /** PrPublisher.progress: how many files are done, on the in-progress check (GitHub App reviews only). */
+  async progress(userId: string, context: Extract<PrContext, { kind: 'github' }>, done: number, total: number): Promise<void> {
+    if (!context.checkRunId) return;
+    const auth: GithubAuth = context.installationId ? { installationId: context.installationId } : userId;
+    const token = await this.requireToken(auth);
+    await fetch(`${GITHUB_API}/repos/${repoApiPath(context.owner, context.repo)}/check-runs/${context.checkRunId}`, {
+      method: 'PATCH',
+      headers: { ...this.authHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify(progressCheckRun(done, total)),
+    });
   }
 
   /** PrPublisher.fail: a review couldn't finish, so close its "reviewing…" status (never blocks a merge). */
