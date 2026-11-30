@@ -37,6 +37,7 @@ import { PrFeedbackService } from '../pr-feedback/pr-feedback.service';
 import { PrSnapshot, readinessForScan } from '../common/merge-readiness';
 import { matchesGlob } from '../common/finding-fingerprint';
 import { relatedContextFor, testContextFor } from '../analysis/related-context';
+import { definitionContextFor } from '../analysis/definition-context';
 import {
   NO_RULES,
   ReviewRules,
@@ -337,9 +338,13 @@ export class RepositoryService {
     // Only worth computing when the AI will read it.
     if (opts.repoFiles?.length && !opts.localOnly) {
       for (const f of analyzable) {
-        // Callers that could break, then the tests that cover the change: one
-        // string, so it rides the existing cache key and prompt plumbing.
-        const context = [relatedContextFor(f, opts.repoFiles), testContextFor(f, opts.repoFiles)].filter(Boolean);
+        // What the change calls, callers that could break, then the tests that
+        // cover it: one string, so it rides the existing cache key and prompt plumbing.
+        const context = [
+          definitionContextFor(f, opts.repoFiles),
+          relatedContextFor(f, opts.repoFiles),
+          testContextFor(f, opts.repoFiles),
+        ].filter(Boolean);
         f.relatedContext = context.join('\n\n') || undefined;
       }
     }

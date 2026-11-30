@@ -23,6 +23,9 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/package.json ./package.json
+# Ruff: Python checks that read the syntax tree (src/audit/stage1/ruff-check.ts)
+# and syntax-check Python AI fixes. One static binary, no Python runtime.
+COPY --from=ghcr.io/astral-sh/ruff:0.8.4 /ruff /usr/local/bin/ruff
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 COPY docker-entrypoint-check-db.js ./docker-entrypoint-check-db.js
 RUN chmod +x ./docker-entrypoint.sh \

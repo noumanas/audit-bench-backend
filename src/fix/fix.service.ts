@@ -13,7 +13,7 @@ import { worstVerdict } from '../common/verdict';
 import { LlmProviderName } from '../common/types';
 import { findingSchema } from '../common/finding.schema';
 import { CommitFixResult, RecheckFixResult, AiFixResult } from './fix.types';
-import { validateFix } from './fix-validation';
+import { validateFixWithTools } from './fix-validation';
 import { buildAiFixPrompt, buildAiFixAllPrompt, aiFixResultSchema } from './ai-fix-prompt';
 import { WorkspaceActor, canViewResource } from '../common/workspace-scope';
 
@@ -289,7 +289,7 @@ export class FixService {
       (db) => db.audit.create({ data: auditData() }),
     );
 
-    return { ...result, validation: validateFix(content, result.fixedCode, path) };
+    return { ...result, validation: await validateFixWithTools(content, result.fixedCode, path) };
   }
 
   /**
@@ -349,6 +349,6 @@ export class FixService {
       (db) => db.audit.create({ data: auditData() }),
     );
 
-    return { ...result, validation: validateFix(content, result.fixedCode, path) };
+    return { ...result, validation: await validateFixWithTools(content, result.fixedCode, path) };
   }
 }

@@ -6,6 +6,7 @@ import { checkFormatting } from './prettier-check';
 import { runSemgrep } from './semgrep-check';
 import { selectRiskyFunctions } from './risk-scorer';
 import { runPythonCheck } from './python-check';
+import { mergeRuffFindings, runRuffCheck } from './ruff-check';
 import { runPatternCheck } from './pattern-check';
 import { runIacCheck } from './iac-check';
 import { splitBlockFunctions } from './block-splitter';
@@ -28,7 +29,7 @@ export async function runStage1(
   const isPython = PYTHON_FILE.test(filename);
 
   const lint = isCode ? runEslint(code, filename) : [];
-  const python = isPython ? runPythonCheck(code, filename) : [];
+  const python = isPython ? await pythonFindings(code, filename) : [];
   // Code patterns for languages without a linter, plus Dockerfile / Kubernetes / Terraform rules.
   const patterns = [...runPatternCheck(code, filename), ...runIacCheck(code, filename)];
   const tsDiagnostics = runTypeScriptCheck(code, filename);
@@ -55,4 +56,9 @@ export async function runStage1(
     clean:
       riskyFunctions.length === 0 && tsDiagnostics.length === 0 && !semgrepFlagged && !pythonFlagged && !patternFlagged,
   };
+}
+
+/** The pattern rules, plus Ruff's syntax-tree checks when Ruff is installed (see mergeRuffFindings). */
+async function pythonFindings(code: string, filename: string) {
+  return mergeRuffFindings(runPythonCheck(code, filename), await runRuffCheck(code, filename));
 }

@@ -386,7 +386,7 @@ const CHECKS: CheckDef[] = [
     run: (ctx) => {
       if (!ctx.hasStage1) return { status: 'not_assessed', detail: NOT_ANALYZED };
       const hits = [
-        ...hitEvidence(rules(ctx, ['python/no-eval', 'python/no-exec', 'python/no-os-system', 'python/subprocess-shell'])),
+        ...hitEvidence(rules(ctx, ['python/no-eval', 'python/no-exec', 'python/no-os-system', 'python/subprocess-shell', 'ruff/S307', 'ruff/S102', 'ruff/S605', 'ruff/S602'])),
         ...findingEvidence(securityFindings(ctx, /\b(command|code|template)?\s*injection|eval\(|exec\(|os\.system|shell/i).filter((f) => !/sql/i.test(f.title))),
       ];
       return zeroOf(hits, (e) => e, 'injection-prone call', 'No eval/exec/shell-execution patterns detected.');
@@ -413,7 +413,7 @@ const CHECKS: CheckDef[] = [
     run: (ctx) =>
       !ctx.hasPython
         ? { status: 'not_assessed', detail: 'Applies to Python code; none was analyzed.' }
-        : zeroOf(rules(ctx, ['python/no-pickle', 'python/yaml-load']), hitEvidence, 'unsafe deserialization call', 'No pickle or unsafe yaml.load usage.'),
+        : zeroOf(rules(ctx, ['python/no-pickle', 'python/yaml-load', 'ruff/S301', 'ruff/S506']), hitEvidence, 'unsafe deserialization call', 'No pickle or unsafe yaml.load usage.'),
   },
   {
     id: 'appsec.auth',

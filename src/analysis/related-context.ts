@@ -8,7 +8,7 @@ const MAX_USAGES_PER_SYMBOL = 4;
 /** The most related-code lines one file's review is shown. */
 const MAX_CONTEXT_LINES = 60;
 
-type Lang = 'js' | 'py' | 'go' | 'rust' | 'jvm' | 'cs' | 'rb' | 'php';
+export type Lang = 'js' | 'py' | 'go' | 'rust' | 'jvm' | 'cs' | 'rb' | 'php';
 
 const EXT_LANG: Record<string, Lang> = {
   ts: 'js',
@@ -64,7 +64,7 @@ const DEFINITIONS: Record<Lang, RegExp[]> = {
 };
 
 /** Names too generic to search a codebase for. */
-const SKIP = new Set([
+export const SKIP = new Set([
   'if',
   'for',
   'while',
@@ -104,15 +104,15 @@ const SKIP = new Set([
   '__init__',
 ]);
 
-const COMMENT = /^\s*(?:#|\/\/|\/?\*|"""|''')/;
-const TEST_PATH =
+export const COMMENT = /^\s*(?:#|\/\/|\/?\*|"""|''')/;
+export const TEST_PATH =
   /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[a-z]+$|_test\.(go|py)$|(^|\/)test_[^/]+\.py$|Tests?\.(java|kt|cs)$/i;
 
-function langOf(path: string): Lang | null {
+export function langOf(path: string): Lang | null {
   return EXT_LANG[path.split('.').pop()?.toLowerCase() ?? ''] ?? null;
 }
 
-function definedName(line: string, lang: Lang): string | null {
+export function definedName(line: string, lang: Lang): string | null {
   if (COMMENT.test(line)) return null;
   for (const re of DEFINITIONS[lang]) {
     const m = re.exec(line);

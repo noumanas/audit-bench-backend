@@ -1,4 +1,5 @@
 import * as ts from 'typescript';
+import { pythonSyntaxErrors } from '../audit/stage1/ruff-check';
 
 export type FixCheckStatus = 'passed' | 'failed' | 'warning' | 'skipped';
 
@@ -23,6 +24,23 @@ export interface FixValidation {
 
 const SCRIPT_FILE = /\.(m|c)?(t|j)sx?$/i;
 const JSON_FILE = /\.json$/i;
+const PYTHON_FILE = /\.pyi?$/i;
+
+export interface FixValidationOptions {
+  /** Python syntax errors before and after the fix, from Ruff (see validateFixWithTools). Absent when Ruff isn't available. */
+  pythonSyntax?: { before: string[]; after: string[] };
+}
+
+/** Top-level functions, classes and assignments in a Python module: what other modules can import from it. */
+export function pythonTopLevelNames(code: string): Set<string> {
+  const names = new Set<string>();
+  for (const line of code.split('\n')) {
+    const m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)|^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)/.exec(line);
+    const name = m?.[1] ?? m?.[2];
+    if (name && !name.startsWith('_')) names.add(name);
+  }
+  return names;
+}
 
 /** Syntax errors only: a type check needs the project's dependencies and config, which a single file doesn't have. */
 function scriptSyntaxErrors(code: string, path: string): string[] {
@@ -108,7 +126,7 @@ const nonBlank = (lines: string[]) => lines.filter((l) => l.trim() !== '');
  * original exported, and didn't rewrite most of the file. Nothing is run:
  * the code is only parsed. Passing means "safe to review", not "tested".
  */
-export function validateFix(original: string, fixed: string, path: string): FixValidation {
+export function validateFix(original: string, fixed: string, path: string, opts: FixValidationOptions = {}): FixValidation {
   const checks: FixCheck[] = [];
   const before = original.split('\n');
   const after = fixed.split('\n');
@@ -165,6 +183,26 @@ export function validateFix(original: string, fixed: string, path: string): FixV
         ? { name: 'syntax', status: 'failed', detail: `The fixed file is not valid JSON: ${error}.` }
         : { name: 'syntax', status: 'passed', detail: 'The fixed file is valid JSON.' },
     );
+  } else if (PYTHON_FILE.test(path) && opts.pythonSyntax) {
+    syntaxChecked = true;
+    const existing = new Set(opts.pythonSyntax.before.map((e) => e.replace(/^line \S+: /, '')));
+    const introduced = opts.pythonSyntax.after.filter((e) => !existing.has(e.replace(/^line \S+: /, '')));
+    checks.push(
+      introduced.length
+        ? { name: 'syntax', status: 'failed', detail: `Syntax error after the fix, ${introduced.slice(0, 2).join('; ')}.` }
+        : { name: 'syntax', status: 'passed', detail: 'The fixed file parses without syntax errors.' },
+    );
+    const after = pythonTopLevelNames(fixed);
+    const lost = [...pythonTopLevelNames(original)].filter((name) => !after.has(name));
+    checks.push(
+      lost.length
+        ? {
+            name: 'exports',
+            status: 'failed',
+            detail: `The fix removes top-level ${lost.length === 1 ? 'name' : 'names'} other modules may import: ${lost.slice(0, 5).join(', ')}.`,
+          }
+        : { name: 'exports', status: 'passed', detail: 'Every public top-level name is still defined.' },
+    );
   } else {
     checks.push({ name: 'syntax', status: 'skipped', detail: 'No syntax check for this file type yet.' });
   }
@@ -198,4 +236,14 @@ function finish(checks: FixCheck[], syntaxChecked: boolean): FixValidation {
     checks,
     summary: 'Checked automatically: the fixed file parses and keeps its exports. It has not been compiled against your project or run against your tests.',
   };
+}
+
+/**
+ * validateFix plus the checks that need an external tool: for Python, Ruff's
+ * parser. Without Ruff, a Python fix is labelled "not checked", as before.
+ */
+export async function validateFixWithTools(original: string, fixed: string, path: string): Promise<FixValidation> {
+  if (!PYTHON_FILE.test(path) || original.trim() === fixed.trim()) return validateFix(original, fixed, path);
+  const [before, after] = await Promise.all([pythonSyntaxErrors(original, path), pythonSyntaxErrors(fixed, path)]);
+  return validateFix(original, fixed, path, before && after ? { pythonSyntax: { before, after } } : {});
 }
