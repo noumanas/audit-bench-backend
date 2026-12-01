@@ -4,8 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { Finding } from '../common/finding.schema';
 import { clampScore, scoreForCategories, extraSecurityDeduction, extraDebtDeduction } from './scoring';
 import { WorkspaceActor, workspaceWhere } from '../common/workspace-scope';
-import { FindingsReport, buildFindingsReport, windowStart } from './findings-report';
-import { PrReviewReport, buildPrReviewReport } from './pr-review-report';
+import { FindingsAccumulator, FindingsReport, windowStart } from './findings-report';
+import { PrReviewAccumulator, PrReviewReport } from './pr-review-report';
 import type {
   AnalyticsOverview,
   AnalyticsTrend,
@@ -197,19 +197,24 @@ export class AnalyticsService {
   }
 
   /**
-   * Reads every row a report covers, in id-ordered batches, so totals are
-   * computed over the whole range rather than the newest N. MAX_REPORT_ROWS
-   * is a safety ceiling: a report that reaches it says so (`truncated`)
-   * instead of silently showing smaller numbers.
+   * Hands every row a report covers to `onBatch`, in id-ordered batches, so
+   * totals cover the whole range rather than the newest N. Batches aren't
+   * kept: the caller folds each into running totals, so memory stays at one
+   * batch however big the range. MAX_REPORT_ROWS bounds how much one request
+   * reads; a report that reaches it says so (`truncated`).
    */
-  private async readAll<T extends { id: string }>(page: (cursor?: string) => Promise<T[]>): Promise<{ rows: T[]; truncated: boolean }> {
-    const rows: T[] = [];
+  private async eachBatch<T extends { id: string }>(
+    page: (cursor?: string) => Promise<T[]>,
+    onBatch: (rows: T[]) => void,
+  ): Promise<{ truncated: boolean }> {
     let cursor: string | undefined;
+    let read = 0;
     for (;;) {
       const batch = await page(cursor);
-      rows.push(...batch);
-      if (batch.length < REPORT_BATCH) return { rows, truncated: false };
-      if (rows.length >= MAX_REPORT_ROWS) return { rows, truncated: true };
+      onBatch(batch);
+      read += batch.length;
+      if (batch.length < REPORT_BATCH) return { truncated: false };
+      if (read >= MAX_REPORT_ROWS) return { truncated: true };
       cursor = batch[batch.length - 1].id;
     }
   }
@@ -232,7 +237,9 @@ export class AnalyticsService {
   ): Promise<FindingsReport> {
     const now = new Date();
     const since = windowStart(now, windowDays);
-    const { rows: scans, truncated } = await this.readAll((cursor) =>
+    const acc = new FindingsAccumulator({ windowDays, scope, now });
+    const { truncated } = await this.eachBatch(
+      (cursor) =>
       this.prisma.scanJob.findMany({
         where: {
           ...workspaceWhere(actor),
@@ -254,8 +261,9 @@ export class AnalyticsService {
         },
         ...AnalyticsService.page(cursor),
       }),
+      (batch) => acc.add(batch),
     );
-    return { ...buildFindingsReport(scans, { windowDays, scope, now }), ...(truncated ? { truncated } : {}) };
+    return { ...acc.result(), ...(truncated ? { truncated } : {}) };
   }
 
   /** Pull request review analytics for the window, with the window before it for comparison (Analytics → PR reviews). */
@@ -267,8 +275,10 @@ export class AnalyticsService {
     const feedbackScope = actor.organizationId
       ? { organizationId: actor.organizationId }
       : { userId: actor.id, organizationId: null };
+    const acc = new PrReviewAccumulator({ windowDays, now });
     const [scans, feedback] = await Promise.all([
-      this.readAll((cursor) =>
+      this.eachBatch(
+        (cursor) =>
         this.prisma.scanJob.findMany({
           where: {
             ...workspaceWhere(actor),
@@ -289,8 +299,10 @@ export class AnalyticsService {
           },
           ...AnalyticsService.page(cursor),
         }),
+        (batch) => acc.addScans(batch),
       ),
-      this.readAll((cursor) =>
+      this.eachBatch(
+        (cursor) =>
         this.prisma.findingFeedback.findMany({
           where: {
             ...feedbackScope,
@@ -301,10 +313,11 @@ export class AnalyticsService {
           select: { id: true, repo: true, signal: true, source: true, createdAt: true },
           ...AnalyticsService.page(cursor),
         }),
+        (batch) => acc.addFeedback(batch),
       ),
     ]);
     const truncated = scans.truncated || feedback.truncated;
-    return { ...buildPrReviewReport(scans.rows, feedback.rows, { windowDays, now }), ...(truncated ? { truncated } : {}) };
+    return { ...acc.result(), ...(truncated ? { truncated } : {}) };
   }
 
   async repos(actor: WorkspaceActor): Promise<string[]> {

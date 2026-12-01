@@ -57,7 +57,6 @@ export interface PrReviewReport {
 }
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
-const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
 /** One pull request, whichever way it was reviewed: the host plus its URL (the display name only as a fallback). */
 const prKey = (s: PrReportScan) => `${s.sourceType}:${(s.pullRequestUrl || s.sourceName).trim().toLowerCase()}`;
 
@@ -71,21 +70,147 @@ function seconds(s: PrReportScan): number | null {
   return secs >= 0 ? secs : null;
 }
 
-function totals(scans: PrReportScan[]): PeriodTotals {
-  return {
-    pullRequests: new Set(scans.map(prKey)).size,
-    reviews: scans.length,
-    avgReviewSeconds: mean(scans.map(seconds).filter((x): x is number => x !== null)),
-    bugsCaught: scans.reduce((n, s) => n + findingsOf(s).length, 0),
-  };
+/** A running mean: a sum and a count, not the values themselves. */
+class Mean {
+  private sum = 0;
+  private n = 0;
+  add(x: number | null) {
+    if (x === null) return;
+    this.sum += x;
+    this.n++;
+  }
+  value(): number | null {
+    return this.n ? Math.round(this.sum / this.n) : null;
+  }
 }
 
-function top(map: Map<string, number[]>, reduce: (xs: number[]) => number, desc = true) {
-  return [...map.entries()]
-    .map(([repo, xs]) => ({ repo, value: reduce(xs) }))
-    .filter((r) => r.value > 0)
+class Period {
+  readonly prs = new Set<string>();
+  reviews = 0;
+  bugs = 0;
+  readonly time = new Mean();
+  add(s: PrReportScan, bugs: number) {
+    this.prs.add(prKey(s));
+    this.reviews++;
+    this.bugs += bugs;
+    this.time.add(seconds(s));
+  }
+  totals(): PeriodTotals {
+    return { pullRequests: this.prs.size, reviews: this.reviews, avgReviewSeconds: this.time.value(), bugsCaught: this.bugs };
+  }
+}
+
+const top5 = (entries: Array<[string, number | null]>, desc = true) =>
+  entries
+    .filter((e): e is [string, number] => e[1] !== null && e[1] > 0)
+    .map(([repo, value]) => ({ repo, value }))
     .sort((a, b) => (desc ? b.value - a.value : a.value - b.value))
     .slice(0, 5);
+
+/**
+ * Builds the pull request report one batch at a time from running totals
+ * (counts, sums and the set of distinct pull request keys), so memory stays
+ * small however many reviews the window holds. See AnalyticsService.prReviews.
+ */
+export class PrReviewAccumulator {
+  private readonly start: Date;
+  private readonly prevStart: Date;
+  private readonly days: string[] = [];
+  private readonly current = new Period();
+  private readonly previous = new Period();
+  private readonly byDay = new Map<string, { period: Period; sev: Record<Sev, number> }>();
+  private readonly repoReviews = new Map<string, number>();
+  private readonly repoBugs = new Map<string, number>();
+  private readonly repoTime = new Map<string, Mean>();
+  private readonly verdicts = { pass: 0, needs_work: 0, do_not_ship: 0 };
+  private readonly outcomes = { accepted: 0, dismissed: 0, ignored: 0 };
+  private readonly outcomeDays = new Map<string, { accepted: number; total: number }>();
+  private readonly ratings = { up: 0, down: 0 };
+  private readonly ratingDays = new Map<string, { up: number; down: number }>();
+
+  constructor(private readonly opts: { windowDays: number; now?: Date }) {
+    this.start = windowStart(opts.now ?? new Date(), opts.windowDays);
+    this.prevStart = new Date(this.start.getTime() - opts.windowDays * 86_400_000);
+    for (let i = 0; i < opts.windowDays; i++) {
+      const d = day(new Date(this.start.getTime() + i * 86_400_000));
+      this.days.push(d);
+      this.byDay.set(d, { period: new Period(), sev: { critical: 0, high: 0, medium: 0, low: 0 } });
+      this.outcomeDays.set(d, { accepted: 0, total: 0 });
+      this.ratingDays.set(d, { up: 0, down: 0 });
+    }
+  }
+
+  addScans(scans: PrReportScan[]): void {
+    for (const s of scans) {
+      const found = findingsOf(s);
+      if (s.createdAt >= this.start) {
+        this.current.add(s, found.length);
+        const bucket = this.byDay.get(day(s.createdAt));
+        if (bucket) {
+          bucket.period.add(s, found.length);
+          for (const f of found) bucket.sev[f.severity as Sev]++;
+        }
+        const repo = repoIdentity(s.sourceName, s.pullRequestUrl);
+        this.repoReviews.set(repo, (this.repoReviews.get(repo) ?? 0) + 1);
+        this.repoBugs.set(repo, (this.repoBugs.get(repo) ?? 0) + found.length);
+        const mean = this.repoTime.get(repo) ?? new Mean();
+        mean.add(seconds(s));
+        this.repoTime.set(repo, mean);
+        if (s.verdict && s.verdict in this.verdicts) this.verdicts[s.verdict as keyof typeof this.verdicts]++;
+      } else if (s.createdAt >= this.prevStart) {
+        this.previous.add(s, found.length);
+      }
+    }
+  }
+
+  addFeedback(rows: PrReportFeedback[]): void {
+    for (const f of rows) {
+      if (f.createdAt < this.start) continue;
+      const d = day(f.createdAt);
+      if (f.source === 'outcome' && (f.signal === 'accepted' || f.signal === 'dismissed' || f.signal === 'ignored')) {
+        this.outcomes[f.signal]++;
+        const o = this.outcomeDays.get(d);
+        if (o) {
+          o.total++;
+          if (f.signal === 'accepted') o.accepted++;
+        }
+      } else if (f.source === 'reaction' && (f.signal === 'up' || f.signal === 'down')) {
+        this.ratings[f.signal]++;
+        const r = this.ratingDays.get(d);
+        if (r) r[f.signal]++;
+      }
+    }
+  }
+
+  result(): PrReviewReport {
+    const { accepted, dismissed, ignored } = this.outcomes;
+    const closed = accepted + dismissed + ignored;
+    return {
+      windowDays: this.opts.windowDays,
+      current: this.current.totals(),
+      previous: this.previous.totals(),
+      byDay: this.days.map((date) => {
+        const b = this.byDay.get(date)!;
+        const t = b.period.totals();
+        return { date, reviews: t.reviews, pullRequests: t.pullRequests, bugs: t.bugsCaught, avgReviewSeconds: t.avgReviewSeconds, ...b.sev };
+      }),
+      topRepos: {
+        byReviews: top5([...this.repoReviews.entries()]),
+        byBugs: top5([...this.repoBugs.entries()]),
+        // Slowest first: where review time is worth looking into.
+        byReviewTime: top5([...this.repoTime.entries()].map(([repo, m]) => [repo, m.value()])),
+      },
+      verdicts: { ...this.verdicts },
+      addressed: {
+        accepted,
+        dismissed,
+        ignored,
+        rate: closed ? Math.round((accepted / closed) * 1000) / 1000 : null,
+        byDay: this.days.map((date) => ({ date, ...this.outcomeDays.get(date)! })),
+      },
+      ratings: { ...this.ratings, byDay: this.days.map((date) => ({ date, ...this.ratingDays.get(date)! })) },
+    };
+  }
 }
 
 /**
@@ -99,79 +224,8 @@ export function buildPrReviewReport(
   feedback: PrReportFeedback[],
   opts: { windowDays: number; now?: Date },
 ): PrReviewReport {
-  const now = opts.now ?? new Date();
-  const start = windowStart(now, opts.windowDays);
-  const prevStart = new Date(start.getTime() - opts.windowDays * 86_400_000);
-  const current = scans.filter((s) => s.createdAt >= start);
-  const previous = scans.filter((s) => s.createdAt >= prevStart && s.createdAt < start);
-
-  const days: string[] = [];
-  for (let i = 0; i < opts.windowDays; i++) days.push(day(new Date(start.getTime() + i * 86_400_000)));
-  const buckets = new Map(days.map((d) => [d, { scans: [] as PrReportScan[] }]));
-  for (const s of current) buckets.get(day(s.createdAt))?.scans.push(s);
-
-  const repoReviews = new Map<string, number[]>();
-  const repoBugs = new Map<string, number[]>();
-  const repoTime = new Map<string, number[]>();
-  const verdicts = { pass: 0, needs_work: 0, do_not_ship: 0 };
-  for (const s of current) {
-    const repo = repoIdentity(s.sourceName, s.pullRequestUrl);
-    (repoReviews.get(repo) ?? repoReviews.set(repo, []).get(repo)!).push(1);
-    (repoBugs.get(repo) ?? repoBugs.set(repo, []).get(repo)!).push(findingsOf(s).length);
-    const secs = seconds(s);
-    if (secs !== null) (repoTime.get(repo) ?? repoTime.set(repo, []).get(repo)!).push(secs);
-    if (s.verdict && s.verdict in verdicts) verdicts[s.verdict as keyof typeof verdicts]++;
-  }
-
-  const recent = feedback.filter((f) => f.createdAt >= start);
-  const outcomes = recent.filter((f) => f.source === 'outcome');
-  const reactions = recent.filter((f) => f.source === 'reaction' && (f.signal === 'up' || f.signal === 'down'));
-  const count = (list: PrReportFeedback[], signal: string) => list.filter((f) => f.signal === signal).length;
-  const accepted = count(outcomes, 'accepted');
-  const dismissed = count(outcomes, 'dismissed');
-  const ignored = count(outcomes, 'ignored');
-  const closed = accepted + dismissed + ignored;
-
-  return {
-    windowDays: opts.windowDays,
-    current: totals(current),
-    previous: totals(previous),
-    byDay: days.map((date) => {
-      const list = buckets.get(date)!.scans;
-      const found = list.flatMap(findingsOf);
-      return {
-        date,
-        reviews: list.length,
-        pullRequests: new Set(list.map(prKey)).size,
-        bugs: found.length,
-        avgReviewSeconds: mean(list.map(seconds).filter((x): x is number => x !== null)),
-        ...(Object.fromEntries(SEVERITIES.map((sev) => [sev, found.filter((f) => f.severity === sev).length])) as Record<Sev, number>),
-      };
-    }),
-    topRepos: {
-      byReviews: top(repoReviews, (xs) => xs.length),
-      byBugs: top(repoBugs, (xs) => xs.reduce((a, b) => a + b, 0)),
-      // Slowest first: where review time is worth looking into.
-      byReviewTime: top(repoTime, (xs) => mean(xs) ?? 0),
-    },
-    verdicts,
-    addressed: {
-      accepted,
-      dismissed,
-      ignored,
-      rate: closed ? Math.round((accepted / closed) * 1000) / 1000 : null,
-      byDay: days.map((date) => {
-        const list = outcomes.filter((f) => day(f.createdAt) === date);
-        return { date, accepted: count(list, 'accepted'), total: list.length };
-      }),
-    },
-    ratings: {
-      up: count(reactions, 'up'),
-      down: count(reactions, 'down'),
-      byDay: days.map((date) => {
-        const list = reactions.filter((f) => day(f.createdAt) === date);
-        return { date, up: count(list, 'up'), down: count(list, 'down') };
-      }),
-    },
-  };
+  const acc = new PrReviewAccumulator(opts);
+  acc.addScans(scans);
+  acc.addFeedback(feedback);
+  return acc.result();
 }

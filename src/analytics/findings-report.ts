@@ -108,6 +108,117 @@ function incompleteReason(s: ReportScan): string | null {
   return null;
 }
 
+const MAX_INCOMPLETE = 20;
+const newestFirst = (a: { createdAt: string }, b: { createdAt: string }) => b.createdAt.localeCompare(a.createdAt);
+
+/**
+ * Builds a findings report one batch of scans at a time, keeping only
+ * running totals, the newest findings it will show, and the newest
+ * incomplete reviews: memory stays the same however many scans the window
+ * holds (see AnalyticsService.findings, which reads them in batches).
+ */
+export class FindingsAccumulator {
+  private readonly start: Date;
+  private readonly byDay: Map<string, { date: string } & Record<ReportSeverity, number>>;
+  private readonly open = Object.fromEntries(SEVERITIES.map((s) => [s, { findings: 0, reviews: new Set<string>() }])) as Record<
+    ReportSeverity,
+    { findings: number; reviews: Set<string> }
+  >;
+  private readonly repoOpen = new Map<string, number>();
+  private readonly statusCounts: Record<FindingStatus, number> = { open: 0, in_progress: 0, wont_fix: 0 };
+  private findings: ReportFinding[] = [];
+  private incomplete: FindingsReport['incomplete'] = [];
+  private totalFindings = 0;
+
+  constructor(private readonly opts: { windowDays: number; scope: 'security' | 'all'; now?: Date }) {
+    this.start = windowStart(opts.now ?? new Date(), opts.windowDays);
+    const days: string[] = [];
+    for (let i = 0; i < opts.windowDays; i++) days.push(day(new Date(this.start.getTime() + i * 86_400_000)));
+    this.byDay = new Map(days.map((d) => [d, { date: d, critical: 0, high: 0, medium: 0, low: 0 }]));
+  }
+
+  add(scans: ReportScan[]): void {
+    for (const scan of scans) {
+      if (scan.createdAt < this.start) continue;
+      const reason = incompleteReason(scan);
+      if (reason) {
+        this.incomplete.push({
+          id: scan.id,
+          sourceName: scan.sourceName,
+          pullRequestUrl: scan.pullRequestUrl,
+          reason,
+          createdAt: scan.createdAt.toISOString(),
+        });
+      }
+      const repo = repoIdentity(scan.sourceName, scan.pullRequestUrl);
+      for (const file of scan.files) {
+        const list = (Array.isArray(file.findings) ? file.findings : []) as Finding[];
+        const statuses = (file.findingStatuses ?? {}) as FindingStatuses;
+        list.forEach((f, index) => {
+          if (!f || !SEVERITIES.includes(f.severity as ReportSeverity)) return;
+          if (this.opts.scope === 'security' && f.category !== 'Security') return;
+          const severity = f.severity as ReportSeverity;
+          const status: FindingStatus = statuses[index] ?? 'open';
+          this.totalFindings++;
+          this.statusCounts[status]++;
+          const bucket = this.byDay.get(day(scan.createdAt));
+          if (bucket) bucket[severity]++;
+          if (status !== 'wont_fix') {
+            this.open[severity].findings++;
+            this.open[severity].reviews.add(scan.id);
+            this.repoOpen.set(repo, (this.repoOpen.get(repo) ?? 0) + 1);
+          }
+          this.findings.push({
+            scanId: scan.id,
+            scanFileId: file.id,
+            index,
+            title: f.title,
+            severity,
+            category: f.category,
+            path: file.path,
+            line: f.line ?? null,
+            sourceName: scan.sourceName,
+            sourceType: scan.sourceType,
+            repo,
+            pullRequest: PR_SOURCES.has(scan.sourceType),
+            pullRequestUrl: scan.pullRequestUrl,
+            createdAt: scan.createdAt.toISOString(),
+            status,
+            ...(f.verification ? { verification: f.verification } : {}),
+            ...(f.source ? { source: f.source } : {}),
+          });
+        });
+      }
+    }
+    // Keep only what can be shown: the newest findings and incomplete reviews.
+    if (this.findings.length > 2 * MAX_REPORT_FINDINGS) this.findings = this.sortedFindings().slice(0, MAX_REPORT_FINDINGS);
+    if (this.incomplete.length > 2 * MAX_INCOMPLETE) this.incomplete = this.incomplete.sort(newestFirst).slice(0, MAX_INCOMPLETE);
+  }
+
+  private sortedFindings(): ReportFinding[] {
+    return this.findings.sort((a, b) => newestFirst(a, b) || SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  }
+
+  result(): FindingsReport {
+    return {
+      windowDays: this.opts.windowDays,
+      scope: this.opts.scope,
+      open: Object.fromEntries(
+        SEVERITIES.map((s) => [s, { findings: this.open[s].findings, reviews: this.open[s].reviews.size }]),
+      ) as FindingsReport['open'],
+      byDay: [...this.byDay.values()],
+      topRepos: [...this.repoOpen.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([repo, n]) => ({ repo, open: n })),
+      statusCounts: this.statusCounts,
+      findings: this.sortedFindings().slice(0, MAX_REPORT_FINDINGS),
+      totalFindings: this.totalFindings,
+      incomplete: this.incomplete.sort(newestFirst).slice(0, MAX_INCOMPLETE),
+    };
+  }
+}
+
 /**
  * Findings across a workspace's scans and pull request reviews: what's
  * open by severity, what arrived each day, and the newest findings with
@@ -118,87 +229,7 @@ export function buildFindingsReport(
   scans: ReportScan[],
   opts: { windowDays: number; scope: 'security' | 'all'; now?: Date },
 ): FindingsReport {
-  const now = opts.now ?? new Date();
-  const start = windowStart(now, opts.windowDays);
-  const days: string[] = [];
-  for (let i = 0; i < opts.windowDays; i++) days.push(day(new Date(start.getTime() + i * 86_400_000)));
-  const byDay = new Map(days.map((d) => [d, { date: d, critical: 0, high: 0, medium: 0, low: 0 }]));
-
-  const open = Object.fromEntries(SEVERITIES.map((s) => [s, { findings: 0, reviews: new Set<string>() }])) as Record<
-    ReportSeverity,
-    { findings: number; reviews: Set<string> }
-  >;
-  const repoOpen = new Map<string, number>();
-  const statusCounts: Record<FindingStatus, number> = { open: 0, in_progress: 0, wont_fix: 0 };
-  const findings: ReportFinding[] = [];
-  const incomplete: FindingsReport['incomplete'] = [];
-
-  for (const scan of scans.filter((s) => s.createdAt >= start)) {
-    const reason = incompleteReason(scan);
-    if (reason) {
-      incomplete.push({
-        id: scan.id,
-        sourceName: scan.sourceName,
-        pullRequestUrl: scan.pullRequestUrl,
-        reason,
-        createdAt: scan.createdAt.toISOString(),
-      });
-    }
-    for (const file of scan.files) {
-      const list = (Array.isArray(file.findings) ? file.findings : []) as Finding[];
-      const statuses = (file.findingStatuses ?? {}) as FindingStatuses;
-      list.forEach((f, index) => {
-        if (!f || !SEVERITIES.includes(f.severity as ReportSeverity)) return;
-        if (opts.scope === 'security' && f.category !== 'Security') return;
-        const severity = f.severity as ReportSeverity;
-        const status: FindingStatus = statuses[index] ?? 'open';
-        statusCounts[status]++;
-        const bucket = byDay.get(day(scan.createdAt));
-        if (bucket) bucket[severity]++;
-        if (status !== 'wont_fix') {
-          open[severity].findings++;
-          open[severity].reviews.add(scan.id);
-          const repo = repoIdentity(scan.sourceName, scan.pullRequestUrl);
-          repoOpen.set(repo, (repoOpen.get(repo) ?? 0) + 1);
-        }
-        findings.push({
-          scanId: scan.id,
-          scanFileId: file.id,
-          index,
-          title: f.title,
-          severity,
-          category: f.category,
-          path: file.path,
-          line: f.line ?? null,
-          sourceName: scan.sourceName,
-          sourceType: scan.sourceType,
-          repo: repoIdentity(scan.sourceName, scan.pullRequestUrl),
-          pullRequest: PR_SOURCES.has(scan.sourceType),
-          pullRequestUrl: scan.pullRequestUrl,
-          createdAt: scan.createdAt.toISOString(),
-          status,
-          ...(f.verification ? { verification: f.verification } : {}),
-          ...(f.source ? { source: f.source } : {}),
-        });
-      });
-    }
-  }
-
-  findings.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
-  return {
-    windowDays: opts.windowDays,
-    scope: opts.scope,
-    open: Object.fromEntries(
-      SEVERITIES.map((s) => [s, { findings: open[s].findings, reviews: open[s].reviews.size }]),
-    ) as FindingsReport['open'],
-    byDay: [...byDay.values()],
-    topRepos: [...repoOpen.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([repo, n]) => ({ repo, open: n })),
-    statusCounts,
-    findings: findings.slice(0, MAX_REPORT_FINDINGS),
-    totalFindings: findings.length,
-    incomplete: incomplete.slice(0, 20),
-  };
+  const acc = new FindingsAccumulator(opts);
+  acc.add(scans);
+  return acc.result();
 }
