@@ -76,11 +76,52 @@ export function withoutConflictingReplacements<
   });
 }
 
+/** Review priority from severity: P0 must be fixed before merging, P3 is minor. Optional suggestions have none. */
+export const PRIORITY: Record<string, { label: string; dot: string }> = {
+  critical: { label: 'P0', dot: '🔴' },
+  high: { label: 'P1', dot: '🟠' },
+  medium: { label: 'P2', dot: '🟡' },
+  low: { label: 'P3', dot: '🔵' },
+};
+
+/** Category icon alone, for the headline (the full label is in the hidden meta). */
+export const categoryIcon = (category?: string | null) => (category ? (CATEGORY[category]?.split(' ')[0] ?? '') : '');
+
 /**
- * One finding as a review comment, CodeRabbit-style: a category and
- * severity line, the issue as a bold headline, what's wrong, why, how to fix
- * it (with the example patch as a highlighted code block), and a footer
- * inviting a reply — replies are answered in the thread (see WebhooksService).
+ * Hidden data on each finding comment: what kind of finding it is, so a
+ * reaction or a thread's outcome can be tied back to it (parseFindingComment)
+ * without depending on the visible layout. "--" is escaped so a title can
+ * never close the HTML comment early.
+ */
+const META_PREFIX = '<!-- audit-bench:meta ';
+function metaLine(f: PrFeedbackFinding): string {
+  const json = JSON.stringify({ category: f.category ?? 'Other', title: f.title, severity: f.severity }).replace(/--/g, '\\u002d\\u002d');
+  return `${META_PREFIX}${json} -->`;
+}
+
+/** A prompt a developer can paste into an AI coding agent to fix this one finding. */
+function agentPrompt(f: PrFeedbackFinding): string {
+  const where =
+    f.line != null ? (f.endLine && f.endLine > f.line ? ` around lines ${f.line}-${f.endLine}` : ` around line ${f.line}`) : '';
+  return [
+    `In ${f.path}${where}: ${f.title}.`,
+    f.description,
+    f.suggestedFix ? `Suggested fix: ${f.suggestedFix}` : null,
+    'Verify this against the current code first, and only change it if it still applies. Keep the change minimal.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    // The prompt sits in a code block: a triple backtick inside would end it early.
+    .replace(/`{3,}/g, '`');
+}
+
+/**
+ * One finding as a review comment: a priority badge, the category icon and
+ * the issue as a headline; what's wrong; how it was verified (the evidence,
+ * and whether a second check or a deterministic tool confirmed it); why it
+ * happens and when it breaks; the fix (a one-click suggestion when it fits
+ * the commented lines exactly); a prompt for an AI coding agent; and a
+ * footer inviting a reply, which is answered in the thread (see WebhooksService).
  */
 export function inlineCommentBody(
   f: PrFeedbackFinding,
@@ -91,24 +132,44 @@ export function inlineCommentBody(
     viaUserAccount?: boolean;
   } = {},
 ): string {
-  const header = [
-    opts.viaUserAccount ? AUTOMATED_HEADER : null,
-    f.category ? (CATEGORY[f.category] ?? f.category) : null,
-    SEVERITY[f.severity] ?? f.severity,
-  ]
-    .filter(Boolean)
-    .join(' | ');
-  // Plain Markdown (Bitbucket) shows HTML as text, so no hidden marker there.
-  const lines = [...(opts.plain ? [] : [FINDING_MARKER]), `**${header}**`, '', `**${f.title}**`, '', f.description];
-  if (f.repeat === 'reappeared') lines.splice(lines.length - 1, 0, '> ♻️ This was marked fixed earlier on this pull request and is back.', '');
-  if (f.repeat === 'still_present') lines.splice(lines.length - 1, 0, '> 🔁 These lines changed since this was first raised, and the issue is still there.', '');
+  const priority = PRIORITY[f.severity];
+  const lines: string[] = [];
+  if (opts.plain) {
+    // Plain Markdown (Bitbucket) shows HTML as text: no hidden markers, so the
+    // header stays visible and parseable (it starts with the automated-review label).
+    const header = [
+      AUTOMATED_HEADER,
+      priority?.label,
+      f.category ? (CATEGORY[f.category] ?? f.category) : null,
+      SEVERITY[f.severity] ?? f.severity,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    lines.push(`**${header}**`, '', `**${f.title}**`);
+  } else {
+    lines.push(FINDING_MARKER, metaLine(f));
+    if (opts.viaUserAccount) lines.push(`<sub>${AUTOMATED_HEADER}</sub>`, '');
+    const badge = priority ? `${priority.dot} **${priority.label}**` : (SEVERITY[f.severity] ?? '');
+    lines.push([badge, categoryIcon(f.category), `**${f.title}**`].filter(Boolean).join(' '));
+  }
+  lines.push('', f.description);
+
+  if (f.repeat === 'reappeared') lines.push('', '> ♻️ This was marked fixed earlier on this pull request and is back.');
+  if (f.repeat === 'still_present') lines.push('', '> 🔁 These lines changed since this was first raised, and the issue is still there.');
   if (f.verification === 'uncertain') {
     lines.push(
       '',
       "> ⚠️ **Needs review:** a second check couldn't confirm this from the code it could see, so it was lowered to medium. Check it before acting on it.",
     );
   }
-  if (f.evidence) lines.push('', `**Evidence:** ${f.evidence}`);
+
+  // How this was verified: the evidence, and what stands behind it.
+  const verified = [
+    f.evidence,
+    f.verification === 'confirmed' ? 'A second, independent check confirmed it against the code.' : null,
+    f.source === 'tool' ? 'Found by a deterministic code check, not AI.' : null,
+  ].filter(Boolean);
+  if (verified.length) lines.push('', `**How this was verified:** ${verified.join(' ')}`);
   if (f.rootCause) lines.push('', `**Why it happens:** ${f.rootCause}`);
   if (f.failureScenario) lines.push('', `**When it breaks:** ${f.failureScenario}`);
   if (f.testEvidence) lines.push('', `**Tests:** ${f.testEvidence}`);
@@ -124,13 +185,7 @@ export function inlineCommentBody(
     f.replacement.split('\n').length <= 60 &&
     !f.replacement.includes('```');
   if (suggestion) {
-    lines.push(
-      '',
-      '**Suggested change** (commit it with one click):',
-      '```suggestion',
-      f.replacement!.replace(/\n$/, ''),
-      '```',
-    );
+    lines.push('', '**Suggested change** (commit it with one click):', '```suggestion', f.replacement!.replace(/\n$/, ''), '```');
   } else if (f.examplePatch?.trim()) {
     // A longer fence than any run of backticks inside the patch keeps it from closing early.
     const longest = Math.max(2, ...(f.examplePatch.match(/`+/g) ?? []).map((m) => m.length));
@@ -139,9 +194,13 @@ export function inlineCommentBody(
     const ext = f.path.split('.').pop()?.toLowerCase() ?? '';
     lines.push('', `${fence}${ANALYZABLE_EXTENSIONS.has(ext) ? ext : ''}`, f.examplePatch.trimEnd(), fence);
   }
+
+  // The "fix it with your agent" step: this one finding, ready to paste.
+  if (!opts.plain) {
+    lines.push('', '<details>', '<summary>🤖 Prompt for AI agents</summary>', '', '```text', agentPrompt(f), '```', '', '</details>');
+  }
+
   const meta = [
-    f.verification === 'confirmed' ? '✅ Confirmed by a second check' : null,
-    f.source === 'tool' ? '🔧 Found by a code check, not AI' : null,
     // A tool's finding is deterministic: a confidence score would only be decoration.
     typeof f.confidence === 'number' && f.source !== 'tool' ? `${Math.round(f.confidence * 100)}% confidence` : null,
     // Replies and reactions are only acted on for GitHub so far.
@@ -162,6 +221,17 @@ export function parseFindingComment(body: string): { category: string; title: st
   // always open with the automated-review header instead.
   const plainOurs = body.trimStart().startsWith(`**${AUTOMATED_HEADER} |`);
   if (!body.includes(FINDING_MARKER) && !plainOurs) return null;
+  // Current comments carry the data hidden; older ones are read from the visible header below.
+  const metaAt = body.indexOf(META_PREFIX);
+  if (metaAt >= 0) {
+    const end = body.indexOf(' -->', metaAt);
+    try {
+      const meta = JSON.parse(body.slice(metaAt + META_PREFIX.length, end)) as { category?: string; title?: string };
+      if (meta.title) return { category: meta.category && meta.category in CATEGORY ? meta.category : 'Other', title: meta.title };
+    } catch {
+      // Unreadable: fall through to the visible header.
+    }
+  }
   const lines = body.split('\n').map((l) => l.trim());
   const headerAt = lines.findIndex(
     (l) => /^\*\*.*\|.*\*\*$/.test(l) || Object.keys(CATEGORY).some((c) => l.includes(c)),

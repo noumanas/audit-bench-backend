@@ -103,6 +103,72 @@ export class OrganizationService {
     };
   }
 
+  /**
+   * The team's audit log, newest first, for owners and admins: sign-ins and
+   * plan changes (ActivityLog), and the reviews, scans and audits each
+   * member ran. Network details (IP, city, browser) are left out; the
+   * country of a sign-in is kept so an unexpected one stands out.
+   */
+  async activity(actingUserId: string, limit = 100) {
+    const actor = await this.prisma.user.findUniqueOrThrow({ where: { id: actingUserId } });
+    if (!actor.organizationId) throw new ForbiddenException('You are not part of an organization');
+    if (actor.orgRole !== 'owner' && actor.orgRole !== 'admin') {
+      throw new ForbiddenException('Only an owner or admin can see the audit log');
+    }
+    const take = Math.min(Math.max(limit, 1), 200);
+    const orgId = actor.organizationId;
+    const member = { select: { email: true, name: true } };
+    const [events, scans, audits] = await Promise.all([
+      this.prisma.activityLog.findMany({
+        // By the team the event was stamped with when it happened, never the member's current team.
+        where: { organizationId: orgId },
+        orderBy: { createdAt: 'desc' },
+        take,
+        select: { id: true, type: true, method: true, countryCode: true, createdAt: true, user: member },
+      }),
+      this.prisma.scanJob.findMany({
+        where: { organizationId: orgId },
+        orderBy: { createdAt: 'desc' },
+        take,
+        select: { id: true, sourceType: true, sourceName: true, status: true, createdAt: true, user: member },
+      }),
+      this.prisma.audit.findMany({
+        where: { organizationId: orgId },
+        orderBy: { createdAt: 'desc' },
+        take,
+        select: { id: true, filename: true, createdAt: true, user: member },
+      }),
+    ]);
+    return [
+      ...events.map((e) => ({
+        id: `activity:${e.id}`,
+        kind: e.type,
+        actor: e.user,
+        detail: [e.method, e.countryCode].filter(Boolean).join(' · ') || null,
+        target: null as string | null,
+        createdAt: e.createdAt,
+      })),
+      ...scans.map((s) => ({
+        id: `scan:${s.id}`,
+        kind: ['github_pr', 'gitlab_mr', 'bitbucket_pr'].includes(s.sourceType) ? 'pr_review' : 'repo_scan',
+        actor: s.user,
+        detail: s.status,
+        target: s.sourceName,
+        createdAt: s.createdAt,
+      })),
+      ...audits.map((a) => ({
+        id: `audit:${a.id}`,
+        kind: 'file_audit',
+        actor: a.user,
+        detail: null,
+        target: a.filename,
+        createdAt: a.createdAt,
+      })),
+    ]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, take);
+  }
+
   async createInvite(actingUserId: string, dto: { email: string; role: OrgRole }) {
     const actor = await this.prisma.user.findUniqueOrThrow({
       where: { id: actingUserId },

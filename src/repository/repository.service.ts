@@ -51,6 +51,7 @@ import {
 import {
   PrInsights,
   buildInsightsPrompt,
+  safeMermaid,
   deterministicChecks,
   prInsightsSchema,
   reconcileReadiness,
@@ -137,6 +138,8 @@ interface JobDataBase {
   shareId?: string;
   requesterIpHash?: string;
   prSnapshot?: Prisma.InputJsonValue;
+  /** PR/MR reviews: 'open', 'merged' or 'closed'. */
+  prState?: string;
   changedRanges?: Prisma.InputJsonValue;
   sourceType: ScanSourceType;
   pullRequestUrl?: string;
@@ -294,6 +297,8 @@ export class RepositoryService {
       provider?: string;
       /** Set so processScan can publish the review/summary/status back once the scan completes. */
       prContext?: PrContext;
+      /** Where the PR stands, from the host (GitLab and Bitbucket; GitHub's comes with its snapshot). */
+      prState?: 'open' | 'merged' | 'closed';
     },
     opts: ScanOptions = {},
   ) {
@@ -379,6 +384,10 @@ export class RepositoryService {
         isPublic: opts.isPublic,
         shareId: opts.shareId,
         requesterIpHash: opts.requesterIpHash,
+        // The host's word for it; a review of an already merged or closed request mustn't start as open.
+        prState:
+          meta.prState ??
+          (opts.prSnapshot ? (opts.prSnapshot.merged ? 'merged' : opts.prSnapshot.state === 'closed' ? 'closed' : 'open') : 'open'),
         // Counted here, after the language and size filter, so "not reviewed" is accurate.
         prSnapshot: opts.prSnapshot
           ? ({
@@ -585,6 +594,7 @@ export class RepositoryService {
       // Same rule as the architecture read: only on a review that already
       // made a fresh, quota-gated AI call.
       let prInsights: PrInsights | null = null;
+      const wantDiagram = toolEnabled(rules.thresholds, 'diagram');
       if (job.sourceType === 'github_pr' && job.prSnapshot && anyFreshAiInvoked && files.length) {
         try {
           const { result, usage } = await this.llm.completeStructured<PrInsights>(
@@ -595,10 +605,12 @@ export class RepositoryService {
               findings: succeededByFile.flatMap(({ path, result: r }) =>
                 r.findings.map((f) => ({ path, severity: f.severity, title: f.title })),
               ),
+              diagram: wantDiagram,
             }),
             prInsightsSchema,
           );
-          prInsights = softenWordingChecks(result);
+          // The diagram is AI-written text posted into the PR: keep it only if it's a plain flowchart.
+          prInsights = { ...softenWordingChecks(result), diagram: wantDiagram ? safeMermaid(result.diagram) : null };
           totalUsage = addUsage(totalUsage, usage);
         } catch (err) {
           this.logger.warn(`PR insights failed for scan ${jobId}: ${(err as Error).message}`);
@@ -750,6 +762,39 @@ export class RepositoryService {
       data: { ...data, ...(outcome.ok && outcome.repeats ? { prRepeatStats: { ...outcome.repeats } } : {}) },
     });
     return data;
+  }
+
+  /**
+   * Records where a pull request stands (merged, closed, reopened) on every
+   * review of it, from the host's webhook. GitHub and Bitbucket reviews are
+   * found by name ("owner/repo#12"); GitLab names differ between manual and
+   * automatic reviews, so those are found by project and merge request number.
+   */
+  async markPullRequestState(
+    target:
+      | { sourceType: 'github_pr' | 'bitbucket_pr'; sourceName: string }
+      | { sourceType: 'gitlab_mr'; projectId: number | string; mrIid: number },
+    state: 'open' | 'merged' | 'closed',
+    /**
+     * The workspace that owns the webhook or installation the event came
+     * through. Only its reviews are updated: a webhook config is first-come,
+     * so an event through someone else's must never relabel other tenants' reviews.
+     */
+    owner: WorkspaceActor,
+  ): Promise<number> {
+    const match: Prisma.ScanJobWhereInput =
+      target.sourceType === 'gitlab_mr'
+        ? {
+            sourceType: 'gitlab_mr',
+            AND: [
+              { OR: [{ prContext: { path: ['projectId'], equals: Number(target.projectId) } }, { prContext: { path: ['projectId'], equals: String(target.projectId) } }] },
+              { prContext: { path: ['mrIid'], equals: target.mrIid } },
+            ],
+          }
+        : { sourceType: target.sourceType, sourceName: { equals: target.sourceName, mode: 'insensitive' } };
+    const where: Prisma.ScanJobWhereInput = { AND: [match, workspaceWhere(owner)] };
+    const { count } = await this.prisma.scanJob.updateMany({ where, data: { prState: state, prStateAt: new Date() } });
+    return count;
   }
 
   /** A finished PR review as the feedback posted to the pull request, rebuilt from what's stored. */

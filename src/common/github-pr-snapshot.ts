@@ -8,6 +8,7 @@ export interface GithubPull {
   title: string;
   body?: string | null;
   html_url: string;
+  user?: { login: string } | null;
   state: 'open' | 'closed';
   merged?: boolean;
   draft?: boolean;
@@ -89,6 +90,7 @@ export function toPrSnapshot(
     repo,
     number,
     title: pr.title,
+    author: pr.user?.login ?? null,
     body: (pr.body ?? '').slice(0, 4000),
     url: pr.html_url,
     state: pr.state,

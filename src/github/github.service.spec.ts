@@ -123,7 +123,8 @@ describe('GithubService.publish', () => {
     expect(review.comments[1]).toMatchObject({ line: 240, side: 'RIGHT' });
     expect(review.comments[1].start_line).toBeUndefined();
     // Posted through the user's own token: every comment says it's an automated review, not theirs.
-    expect(review.comments[0].body).toContain('**🤖 Audit Bench Ai (automated) | 🟡 Medium**\n\n**Range**');
+    expect(review.comments[0].body).toContain('<sub>🤖 Audit Bench Ai (automated)</sub>\n\n🟡 **P2**');
+    expect(review.comments[0].body).toContain('**Range**');
     expect(review.body).toContain('Automated review by Audit Bench Ai');
   });
 });

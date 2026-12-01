@@ -23,6 +23,13 @@ export class OrganizationController {
     return this.organizationService.getForUser(user.id);
   }
 
+  /** The team's audit log (owners and admins). */
+  @UseGuards(JwtAuthGuard)
+  @Get('activity')
+  activity(@CurrentUser() user: RequestUser) {
+    return this.organizationService.activity(user.id);
+  }
+
   @UseGuards(JwtAuthGuard)
   @Post('invites')
   invite(@CurrentUser() user: RequestUser, @Body() dto: CreateInviteDto) {

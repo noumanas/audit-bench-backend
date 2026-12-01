@@ -1,7 +1,8 @@
 import { BRAND_MARK_DATA_URI, BRAND_PURPLE } from '../common/brand';
 import { MergeReadiness } from '../common/merge-readiness';
 import { PrFeedback, REVIEW_FOOTER, automatedReviewNotice } from './pr-feedback.types';
-import { PreMergeCheck } from './pr-insights';
+import { PreMergeCheck, safeMermaid } from './pr-insights';
+import { PRIORITY, categoryIcon } from './inline-comment';
 
 /** Hidden marker on the summary, so Audit Bench Ai can tell its own summaries apart. */
 export const SUMMARY_MARKER = '<!-- audit-bench:summary -->';
@@ -69,6 +70,64 @@ function withdrawnLines(feedback: PrFeedback): string[] {
     .map((w) => `- \`${w.path}\`${w.line ? `:${w.line}` : ''}: **${w.title}**. ${w.reason}`);
 }
 
+const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low'];
+/** Sort rank, most severe first; a severity outside the known four sorts last, never ahead of critical. */
+const severityRank = (severity: string) => {
+  const i = SEVERITY_ORDER.indexOf(severity);
+  return i === -1 ? SEVERITY_ORDER.length : i;
+};
+const bySeverity = <T extends { severity: string }>(a: T, b: T) => severityRank(a.severity) - severityRank(b.severity);
+const IMPACT_LABEL = { minimal: 'Minimal impact', low: 'Low impact', medium: 'Medium impact', high: 'High impact' } as const;
+
+/**
+ * How safe the pull request looks to merge, 1 to 5, and the advice that
+ * goes with it. 5: nothing worth changing. 4: minor findings only. 3: at
+ * least one high-priority finding. 2: a critical finding or a "do not ship"
+ * verdict. 1: several critical findings.
+ */
+export function confidenceScore(feedback: PrFeedback): { score: number; advice: string } {
+  const base = scoreFromFindings(feedback);
+  // Known blockers outside the code (failing CI, merge conflicts) cap the score and lead the advice.
+  const failed = (feedback.checks ?? []).find((c) => c.status === 'fail');
+  const blocker =
+    feedback.readiness?.status === 'not_ready'
+      ? (feedback.readiness.blockers[0] ?? (failed ? `${failed.name}: ${failed.explanation}` : null))
+      : failed
+        ? `${failed.name}: ${failed.explanation}`
+        : null;
+  if (!blocker) return base;
+  const reason = blocker.replace(/\.\s*$/, '');
+  return base.score <= 2
+    ? { score: base.score, advice: `${base.advice} Also not ready to merge: ${reason}.` }
+    : { score: 2, advice: `Not ready to merge: ${reason}.` };
+}
+
+function scoreFromFindings(feedback: PrFeedback): { score: number; advice: string } {
+  const count = (s: string) => feedback.findings.filter((f) => f.severity === s).length;
+  const critical = count('critical');
+  const high = count('high');
+  const top = [...feedback.findings].sort(bySeverity)[0];
+  if (critical >= 2) return { score: 1, advice: `Do not merge until the ${critical} critical findings are fixed, starting with "${top.title}".` };
+  if (critical === 1 || feedback.verdict === 'do_not_ship') {
+    return { score: 2, advice: top ? `Do not merge until "${top.title}" is fixed.` : 'Do not merge yet: see the checks below.' };
+  }
+  if (high) return { score: 3, advice: `Fix the ${high === 1 ? 'high-priority finding' : `${high} high-priority findings`} before merging.` };
+  if (feedback.findings.length || feedback.verdict === 'needs_work') return { score: 4, advice: 'Safe to merge after a look at the findings below.' };
+  return { score: 5, advice: 'Safe to merge: nothing worth changing was found.' };
+}
+
+/** One line per finding, highest priority first, with where it is. */
+function findingLines(feedback: PrFeedback): string[] {
+  return [...feedback.findings]
+    .sort(bySeverity)
+    .slice(0, 25)
+    .map((f) => {
+      const p = PRIORITY[f.severity];
+      const where = f.line ? `${f.path}:${f.line}` : f.path;
+      return `- ${p ? `${p.dot} **${p.label}** ` : ''}${categoryIcon(f.category)} ${f.title} · \`${where.replace(/`/g, '')}\``.replace(/\s{2,}/g, ' ');
+    });
+}
+
 /** Optional suggestions, one line each: never comments, never the verdict. */
 function suggestionLines(feedback: PrFeedback): string[] {
   return (feedback.suggestions ?? [])
@@ -95,6 +154,19 @@ export function buildSummaryBody(feedback: PrFeedback, opts: { posted?: number; 
   const repeats = notRepeatedNote(feedback);
   if (repeats) lines.push(repeats);
   lines.push('');
+
+  // Confidence, impact and what to do, then the findings by priority.
+  if (!feedback.local) {
+    const { score, advice } = confidenceScore(feedback);
+    lines.push(`**Confidence score: ${score}/5** ${'🟢'.repeat(score)}${'⚪'.repeat(5 - score)}`, '');
+    if (insights) lines.push(`**[${IMPACT_LABEL[insights.mergeRisk.level]}]** ${insights.mergeRisk.explanation}`, '');
+    lines.push(`**${advice}**`, '');
+  }
+  const found = findingLines(feedback);
+  if (found.length) {
+    lines.push(...details(`<b>Findings</b> (${feedback.findings.length})`, found, true), '');
+  }
+
   const withdrawn = withdrawnLines(feedback);
   if (withdrawn.length) {
     lines.push(
@@ -194,6 +266,10 @@ export function buildSummaryBody(feedback: PrFeedback, opts: { posted?: number; 
       ]),
       '',
     );
+    // GitHub and GitLab render Mermaid code blocks as diagrams. Re-checked here
+    // too: a stored review from before the check must not post anything unsafe.
+    const diagram = safeMermaid(insights.diagram);
+    if (diagram) lines.push(...details('📊 Diagram', ['```mermaid', diagram, '```'], true), '');
   }
 
   const counts = ['critical', 'high', 'medium', 'low']
@@ -275,6 +351,12 @@ export function buildPlainSummary(feedback: PrFeedback, opts: { posted?: number;
   }
   const repeats = notRepeatedNote(feedback);
   if (repeats) lines.push(repeats, '');
+  if (!feedback.local) {
+    const { score, advice } = confidenceScore(feedback);
+    lines.push(`**Confidence score: ${score}/5**. ${advice}`, '');
+  }
+  const found = findingLines(feedback);
+  if (found.length) lines.push('**Findings by priority:**', ...found, '');
   const withdrawn = withdrawnLines(feedback);
   if (withdrawn.length) lines.push(`**Withdrawn after a second check** (found wrong, not posted):`, ...withdrawn, '');
   if (feedback.readiness) lines.push(`**Merge readiness:** ${READINESS_LABEL[feedback.readiness.status]}`, '');

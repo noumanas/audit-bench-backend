@@ -1,3 +1,4 @@
+import { gitlabMrState } from '../common/merge-readiness';
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { gitHostRequestFailed } from '../common/git-host-errors';
 import * as crypto from 'crypto';
@@ -272,6 +273,7 @@ export class GitlabService implements OnModuleInit, PrPublisher {
       diffRefs,
       sourceBranch: mr.source_branch,
       targetBranch: mr.target_branch,
+      state: gitlabMrState(mr.state),
     };
   }
 

@@ -48,6 +48,8 @@ function setup(installation: unknown = null) {
     autoReviewPullRequest: jest.fn().mockResolvedValue(undefined),
     recheckThread: jest.fn().mockResolvedValue(undefined),
     answerMention: jest.fn().mockResolvedValue(undefined),
+    recordPullRequestState: jest.fn().mockResolvedValue(undefined),
+    harvestReactions: jest.fn().mockResolvedValue(undefined),
   };
   const service = new GithubAppService(
     prisma as never,
@@ -207,5 +209,28 @@ describe('GithubAppService webhook', () => {
     const { service, prisma } = setup(linked);
     await deliver(service, 'installation', { action: 'deleted', installation: { id: 42 } });
     expect(prisma.githubInstallation.deleteMany).toHaveBeenCalledWith({ where: { id: 42 } });
+  });
+});
+
+describe('GithubAppService pull request state', () => {
+  // Reported by a reviewer: the bot filter returned first, so a PR merged by a bot stayed "open".
+  it('records a merge even when a bot merged it, for the installation owner only', async () => {
+    const { service, prisma, webhooks } = setup();
+    prisma.githubInstallation.findUnique.mockResolvedValue(linked);
+    await deliver(service, 'pull_request', prBody({ action: 'closed', sender: { type: 'Bot' }, pull_request: { number: 7, merged: true } }));
+    expect(webhooks.recordPullRequestState).toHaveBeenCalledWith(
+      { sourceType: 'github_pr', sourceName: 'acme/api#7' },
+      'merged',
+      { id: 'u1', organizationId: null },
+    );
+    expect(webhooks.harvestReactions).toHaveBeenCalled();
+  });
+
+  it('still never starts a review for a pull request a bot opened', async () => {
+    const { service, prisma, webhooks } = setup();
+    prisma.githubInstallation.findUnique.mockResolvedValue(linked);
+    await deliver(service, 'pull_request', prBody({ sender: { type: 'Bot' } }));
+    expect(webhooks.autoReviewPullRequest).not.toHaveBeenCalled();
+    expect(webhooks.recordPullRequestState).not.toHaveBeenCalled();
   });
 });

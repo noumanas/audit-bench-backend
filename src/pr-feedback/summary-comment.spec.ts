@@ -1,4 +1,4 @@
-import { buildSummaryBody } from './summary-comment';
+import { buildSummaryBody, confidenceScore } from './summary-comment';
 import { deterministicChecks } from './pr-insights';
 import { PrSnapshot } from '../common/merge-readiness';
 
@@ -183,5 +183,102 @@ describe('buildSummaryBody', () => {
     expect(body).toContain('_Worth a look:_\n- CI still running.');
     expect(body).not.toContain('Prompt to fix');
     expect(body).not.toContain('Pre-merge checks');
+  });
+});
+
+describe('confidence score and findings by priority', () => {
+  const f = (severity: string, title: string, line = 3) => ({ path: 'src/a.ts', line, severity, title, description: 'd', suggestedFix: 's', category: 'Security' });
+  const base = { verdict: 'needs_work' as const, summary: 's', findings: [] as ReturnType<typeof f>[] };
+
+  it('scores from 5 (nothing to change) down to 1 (several critical findings)', () => {
+    expect(confidenceScore({ ...base, verdict: 'pass' })).toMatchObject({ score: 5 });
+    expect(confidenceScore({ ...base, findings: [f('low', 'Nit')] })).toMatchObject({ score: 4 });
+    expect(confidenceScore({ ...base, findings: [f('high', 'Leak')] })).toMatchObject({ score: 3, advice: 'Fix the high-priority finding before merging.' });
+    expect(confidenceScore({ ...base, verdict: 'do_not_ship', findings: [f('critical', 'Anyone can edit any invoice'), f('low', 'Nit')] })).toEqual({
+      score: 2,
+      advice: 'Do not merge until "Anyone can edit any invoice" is fixed.',
+    });
+    expect(confidenceScore({ ...base, findings: [f('critical', 'A'), f('critical', 'B')] })).toMatchObject({ score: 1 });
+  });
+
+  it('puts the score, the advice and the findings by priority at the top of the summary', () => {
+    const body = buildSummaryBody({ ...base, findings: [f('medium', 'Charts miss the first day', 102), f('high', 'Personal history follows team membership', 122)] }, { posted: 2 });
+    expect(body).toContain('**Confidence score: 3/5** 🟢🟢🟢⚪⚪');
+    expect(body).toContain('**Fix the high-priority finding before merging.**');
+    const p1 = body.indexOf('🟠 **P1** 🛡️ Personal history follows team membership · `src/a.ts:122`');
+    const p2 = body.indexOf('🟡 **P2** 🛡️ Charts miss the first day · `src/a.ts:102`');
+    expect(p1).toBeGreaterThan(-1);
+    expect(p2).toBeGreaterThan(p1);
+  });
+
+  // Reported by a reviewer: failed CI or a conflict still printed "5/5, safe to merge".
+  it('never calls a pull request safe to merge while CI fails or it conflicts', () => {
+    const blocked = { ...base, verdict: 'pass' as const, readiness: { status: 'not_ready' as const, blockers: ['1 CI check failing: tests (3.11).'], notes: [] } };
+    expect(confidenceScore(blocked)).toEqual({ score: 2, advice: 'Not ready to merge: 1 CI check failing: tests (3.11).' });
+    const both = { ...blocked, findings: [f('critical', 'Anyone can edit any invoice')] };
+    expect(confidenceScore(both)).toEqual({
+      score: 2,
+      advice: 'Do not merge until "Anyone can edit any invoice" is fixed. Also not ready to merge: 1 CI check failing: tests (3.11).',
+    });
+    const conflict = {
+      ...base,
+      verdict: 'pass' as const,
+      checks: [{ name: 'Merge conflicts', status: 'fail' as const, explanation: 'This branch conflicts with main.' }],
+    };
+    expect(confidenceScore(conflict as never)).toEqual({ score: 2, advice: 'Not ready to merge: Merge conflicts: This branch conflicts with main.' });
+  });
+
+  // Reported by Audit Bench Ai on its own PR: an unknown severity sorted ahead of critical.
+  it('names a critical finding first, whatever other severities are present', () => {
+    const odd = { ...f('info', 'Optional idea'), severity: 'info' };
+    const out = confidenceScore({ ...base, findings: [odd, f('critical', 'Anyone can edit any invoice'), f('critical', 'Token logged')] });
+    expect(out.advice).toBe('Do not merge until the 2 critical findings are fixed, starting with "Anyone can edit any invoice".');
+    const body = buildSummaryBody({ ...base, findings: [odd, f('critical', 'Token logged')] }, { posted: 1 });
+    expect(body.indexOf('Token logged')).toBeLessThan(body.indexOf('Optional idea'));
+  });
+
+  it('gives no score to a free review made with local checks only', () => {
+    expect(buildSummaryBody({ ...base, local: true }, { posted: 0 })).not.toContain('Confidence score');
+  });
+});
+
+describe('diagram', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { safeMermaid, buildInsightsPrompt } = require('./pr-insights') as typeof import('./pr-insights');
+  const flow = 'flowchart LR\n  a["GitHub events"] --> b["Match workspace"]\n  b --> db[("ScanJob")]';
+  const insights = {
+    walkthrough: 'Adds reports.',
+    files: [],
+    mergeRisk: { level: 'high' as const, explanation: 'Touches shared review flows.' },
+    checks: [],
+  };
+  const base = { verdict: 'pass' as const, summary: 's', findings: [] };
+
+  it('draws the diagram as a Mermaid block in its own section of the summary', () => {
+    const body = buildSummaryBody({ ...base, insights: { ...insights, diagram: flow } }, { posted: 0 });
+    expect(body).toContain('<summary>📊 Diagram</summary>');
+    expect(body).toContain('```mermaid\nflowchart LR');
+    expect(buildSummaryBody({ ...base, insights }, { posted: 0 })).not.toContain('Diagram');
+  });
+
+  it('only posts plain flowcharts: no click handlers, links, HTML, config or oversized charts', () => {
+    expect(safeMermaid(flow)).toBe(flow);
+    expect(safeMermaid('```mermaid\n' + flow + '\n```')).toBe(flow);
+    expect(safeMermaid('sequenceDiagram\n a->>b: hi')).toBeNull();
+    expect(safeMermaid(flow + '\n  click a "https://evil.example"')).toBeNull();
+    expect(safeMermaid('%%{init: {"securityLevel":"loose"}}%%\n' + flow)).toBeNull();
+    expect(safeMermaid(flow + '\n  c["<img src=x onerror=alert(1)>"] --> a')).toBeNull();
+    expect(safeMermaid('flowchart LR\n' + Array.from({ length: 80 }, (_, i) => `  n${i} --> n${i + 1}`).join('\n'))).toBeNull();
+    expect(safeMermaid(null)).toBeNull();
+  });
+
+  it('asks for a diagram only when the team has it switched on', () => {
+    const opts = {
+      snapshot: { owner: 'a', repo: 'b', number: 1, title: 't', headRef: 'h', baseRef: 'm', additions: 1, deletions: 0, changedFiles: 1, body: '' } as never,
+      files: [],
+      findings: [],
+    };
+    expect(buildInsightsPrompt({ ...opts, diagram: true })).toContain('"diagram": "a Mermaid flowchart');
+    expect(buildInsightsPrompt(opts)).not.toContain('"diagram"');
   });
 });

@@ -1,3 +1,4 @@
+import type { PullRequestState } from '../common/merge-readiness';
 import { LineRange } from '../common/diff-ranges';
 
 export interface GitlabProjectSummary {
@@ -36,4 +37,6 @@ export interface GitlabMrDetails {
   diffRefs: { baseSha: string; startSha: string; headSha: string };
   sourceBranch: string;
   targetBranch: string;
+  /** Where the MR stands when fetched. */
+  state: PullRequestState;
 }

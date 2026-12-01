@@ -35,33 +35,59 @@ describe('commentLines', () => {
 });
 
 describe('inlineCommentBody', () => {
-  it('reads like a reviewer: category and severity, headline, what, why, fix, example and reply hint', () => {
+  it('reads like a reviewer: priority, category and headline, what, why, fix, example, agent prompt and reply hint', () => {
     const body = inlineCommentBody(finding);
-    expect(body.split('\n').slice(0, 4)).toEqual([
-      '<!-- audit-bench:finding -->',
-      '**🧪 Testing | 🟡 Medium**',
-      '',
-      '**Auth-link failures lack tests**',
-    ]);
+    const lines = body.split('\n');
+    expect(lines[0]).toBe('<!-- audit-bench:finding -->');
+    expect(lines[1]).toMatch(/^<!-- audit-bench:meta \{.*\} -->$/);
+    expect(lines[2]).toBe('🟡 **P2** 🧪 **Auth-link failures lack tests**');
     expect(body).toContain('**Why it happens:** The fixture only returns the happy path.');
     expect(body).toContain('**Suggested fix:** Add cases where /auth.md redirects');
     expect(body).toContain("```mjs\nif (req.url === '/auth.md') {");
+    expect(body).toContain('<summary>🤖 Prompt for AI agents</summary>');
+    expect(body).toContain('In tests/mcp-live-smoke.test.mjs around lines 233-235: Auth-link failures lack tests.');
     expect(body.trim().split('\n').pop()).toBe(
       '<sub>82% confidence · 💬 Reply here and Audit Bench Ai will recheck the code · 👀 to acknowledge · 👍/👎 teaches it what your team wants</sub>',
     );
   });
 
-  it('shows the evidence and a confirmed second check', () => {
+  it('maps severity to priority: critical P0 down to low P3', () => {
+    expect(inlineCommentBody({ ...finding, severity: 'critical' })).toContain('🔴 **P0**');
+    expect(inlineCommentBody({ ...finding, severity: 'high' })).toContain('🟠 **P1**');
+    expect(inlineCommentBody({ ...finding, severity: 'low' })).toContain('🔵 **P3**');
+  });
+
+  it('says how it was verified: the evidence and a confirmed second check', () => {
     const body = inlineCommentBody({ ...finding, evidence: 'line 233 only stubs the 200 response', verification: 'confirmed' });
-    expect(body).toContain('**Evidence:** line 233 only stubs the 200 response');
-    expect(body.indexOf('**Evidence:**')).toBeLessThan(body.indexOf('**Why it happens:**'));
-    expect(body.trim().split('\n').pop()).toMatch(/^<sub>✅ Confirmed by a second check · 82% confidence/);
+    expect(body).toContain(
+      '**How this was verified:** line 233 only stubs the 200 response A second, independent check confirmed it against the code.',
+    );
+    expect(body.indexOf('**How this was verified:**')).toBeLessThan(body.indexOf('**Why it happens:**'));
   });
 
   it('says when a code check, not AI, found it, without a confidence score', () => {
-    const last = inlineCommentBody({ ...finding, source: 'tool' }).trim().split('\n').pop();
-    expect(last).toMatch(/^<sub>🔧 Found by a code check, not AI · 💬/);
-    expect(last).not.toContain('confidence');
+    const body = inlineCommentBody({ ...finding, source: 'tool' });
+    expect(body).toContain('Found by a deterministic code check, not AI.');
+    expect(body.trim().split('\n').pop()).not.toContain('confidence');
+  });
+
+  it('keeps a hidden title from closing its HTML comment, and still parses it', () => {
+    const tricky = { ...finding, title: 'Arrow --> breaks <!-- comments' };
+    const body = inlineCommentBody(tricky);
+    expect(body.split('\n')[1]).not.toMatch(/-->.*-->/);
+    expect(parseFindingComment(body)).toEqual({ category: 'Testing', title: 'Arrow --> breaks <!-- comments' });
+  });
+
+  it('writes a visible, parseable header for plain-Markdown hosts', () => {
+    const body = inlineCommentBody(finding, { plain: true });
+    expect(body.split('\n')[0]).toBe('**🤖 Audit Bench Ai (automated) | P2 | 🧪 Testing | 🟡 Medium**');
+    expect(body).not.toContain('<!--');
+    expect(parseFindingComment(body)).toEqual({ category: 'Testing', title: 'Auth-link failures lack tests' });
+  });
+
+  it('still reads comments posted in the previous format', () => {
+    const old = '<!-- audit-bench:finding -->\n**🧪 Testing | 🟡 Medium**\n\n**Auth-link failures lack tests**\n\nThe smoke check has no tests.';
+    expect(parseFindingComment(old)).toEqual({ category: 'Testing', title: 'Auth-link failures lack tests' });
   });
 
   it('marks a finding the second check could not confirm', () => {

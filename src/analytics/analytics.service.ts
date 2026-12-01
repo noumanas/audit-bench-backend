@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { ScanSourceType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Finding } from '../common/finding.schema';
 import { clampScore, scoreForCategories, extraSecurityDeduction, extraDebtDeduction } from './scoring';
 import { WorkspaceActor, workspaceWhere } from '../common/workspace-scope';
+import { FindingsAccumulator, FindingsReport, windowStart } from './findings-report';
+import { PrReviewAccumulator, PrReviewReport } from './pr-review-report';
 import type {
   AnalyticsOverview,
   AnalyticsTrend,
@@ -46,6 +49,9 @@ function startOfDayUtc(d: Date): string {
  * averages over the newest 1,000 of each still describe the period.
  */
 const MAX_RESOURCES_PER_KIND = 1000;
+/** Rows per batch when a report reads its whole range, and the ceiling past which it reports itself partial. */
+const REPORT_BATCH = 1000;
+const MAX_REPORT_ROWS = 50_000;
 
 @Injectable()
 export class AnalyticsService {
@@ -188,6 +194,130 @@ export class AnalyticsService {
       localOnlySkips,
       cacheSavingsPct: totalRuns ? clampScore(((cachedHits + localOnlySkips) / totalRuns) * 100) : 0,
     };
+  }
+
+  /**
+   * Hands every row a report covers to `onBatch`, in id-ordered batches, so
+   * totals cover the whole range rather than the newest N. Batches aren't
+   * kept: the caller folds each into running totals, so memory stays at one
+   * batch however big the range. MAX_REPORT_ROWS bounds how much one request
+   * reads; a report that reaches it says so (`truncated`).
+   */
+  private async eachBatch<T extends { id: string }>(
+    page: (cursor?: string) => Promise<T[]>,
+    onBatch: (rows: T[]) => void,
+  ): Promise<{ truncated: boolean }> {
+    let cursor: string | undefined;
+    let read = 0;
+    for (;;) {
+      const batch = await page(cursor);
+      onBatch(batch);
+      read += batch.length;
+      if (batch.length < REPORT_BATCH) return { truncated: false };
+      if (read >= MAX_REPORT_ROWS) return { truncated: true };
+      cursor = batch[batch.length - 1].id;
+    }
+  }
+
+  /** Prisma paging for readAll: the next batch after `cursor`, in id order. */
+  private static page(cursor?: string) {
+    return { orderBy: { id: 'asc' as const }, take: REPORT_BATCH, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) };
+  }
+
+  /**
+   * Findings across scans and pull request reviews in the window (see
+   * buildFindingsReport): the Security page ("security") and Analytics →
+   * Bugs caught ("all").
+   */
+  async findings(
+    actor: WorkspaceActor,
+    windowDays: number,
+    scope: 'security' | 'all',
+    repoFilter?: string,
+  ): Promise<FindingsReport> {
+    const now = new Date();
+    const since = windowStart(now, windowDays);
+    const acc = new FindingsAccumulator({ windowDays, scope, now });
+    const { truncated } = await this.eachBatch(
+      (cursor) =>
+      this.prisma.scanJob.findMany({
+        where: {
+          ...workspaceWhere(actor),
+          createdAt: { gte: since },
+          ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+        },
+        select: {
+          id: true,
+          sourceName: true,
+          sourceType: true,
+          pullRequestUrl: true,
+          status: true,
+          error: true,
+          prPublishError: true,
+          fileCount: true,
+          filesScanned: true,
+          createdAt: true,
+          files: { select: { id: true, path: true, findings: true, findingStatuses: true } },
+        },
+        ...AnalyticsService.page(cursor),
+      }),
+      (batch) => acc.add(batch),
+    );
+    return { ...acc.result(), ...(truncated ? { truncated } : {}) };
+  }
+
+  /** Pull request review analytics for the window, with the window before it for comparison (Analytics → PR reviews). */
+  async prReviews(actor: WorkspaceActor, windowDays: number, repoFilter?: string): Promise<PrReviewReport> {
+    const now = new Date();
+    const start = windowStart(now, windowDays);
+    // The window before, of the same length, for the change figures.
+    const since = new Date(start.getTime() - windowDays * 86_400_000);
+    const feedbackScope = actor.organizationId
+      ? { organizationId: actor.organizationId }
+      : { userId: actor.id, organizationId: null };
+    const acc = new PrReviewAccumulator({ windowDays, now });
+    const [scans, feedback] = await Promise.all([
+      this.eachBatch(
+        (cursor) =>
+        this.prisma.scanJob.findMany({
+          where: {
+            ...workspaceWhere(actor),
+            createdAt: { gte: since },
+            sourceType: { in: [...PR_REVIEW_SOURCE_TYPES] as ScanSourceType[] },
+            ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+          },
+          select: {
+            id: true,
+            sourceType: true,
+            pullRequestUrl: true,
+            sourceName: true,
+            createdAt: true,
+            completedAt: true,
+            status: true,
+            verdict: true,
+            files: { select: { findings: true } },
+          },
+          ...AnalyticsService.page(cursor),
+        }),
+        (batch) => acc.addScans(batch),
+      ),
+      this.eachBatch(
+        (cursor) =>
+        this.prisma.findingFeedback.findMany({
+          where: {
+            ...feedbackScope,
+            createdAt: { gte: start },
+            source: { in: ['outcome', 'reaction'] },
+            ...(repoFilter ? { repo: { contains: repoFilter, mode: 'insensitive' } } : {}),
+          },
+          select: { id: true, repo: true, signal: true, source: true, createdAt: true },
+          ...AnalyticsService.page(cursor),
+        }),
+        (batch) => acc.addFeedback(batch),
+      ),
+    ]);
+    const truncated = scans.truncated || feedback.truncated;
+    return { ...acc.result(), ...(truncated ? { truncated } : {}) };
   }
 
   async repos(actor: WorkspaceActor): Promise<string[]> {
