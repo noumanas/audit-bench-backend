@@ -71,6 +71,12 @@ function withdrawnLines(feedback: PrFeedback): string[] {
 }
 
 const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low'];
+/** Sort rank, most severe first; a severity outside the known four sorts last, never ahead of critical. */
+const severityRank = (severity: string) => {
+  const i = SEVERITY_ORDER.indexOf(severity);
+  return i === -1 ? SEVERITY_ORDER.length : i;
+};
+const bySeverity = <T extends { severity: string }>(a: T, b: T) => severityRank(a.severity) - severityRank(b.severity);
 const IMPACT_LABEL = { minimal: 'Minimal impact', low: 'Low impact', medium: 'Medium impact', high: 'High impact' } as const;
 
 /**
@@ -100,7 +106,7 @@ function scoreFromFindings(feedback: PrFeedback): { score: number; advice: strin
   const count = (s: string) => feedback.findings.filter((f) => f.severity === s).length;
   const critical = count('critical');
   const high = count('high');
-  const top = [...feedback.findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))[0];
+  const top = [...feedback.findings].sort(bySeverity)[0];
   if (critical >= 2) return { score: 1, advice: `Do not merge until the ${critical} critical findings are fixed, starting with "${top.title}".` };
   if (critical === 1 || feedback.verdict === 'do_not_ship') {
     return { score: 2, advice: top ? `Do not merge until "${top.title}" is fixed.` : 'Do not merge yet: see the checks below.' };
@@ -113,7 +119,7 @@ function scoreFromFindings(feedback: PrFeedback): { score: number; advice: strin
 /** One line per finding, highest priority first, with where it is. */
 function findingLines(feedback: PrFeedback): string[] {
   return [...feedback.findings]
-    .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
+    .sort(bySeverity)
     .slice(0, 25)
     .map((f) => {
       const p = PRIORITY[f.severity];

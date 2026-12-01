@@ -228,6 +228,15 @@ describe('confidence score and findings by priority', () => {
     expect(confidenceScore(conflict as never)).toEqual({ score: 2, advice: 'Not ready to merge: Merge conflicts: This branch conflicts with main.' });
   });
 
+  // Reported by Audit Bench Ai on its own PR: an unknown severity sorted ahead of critical.
+  it('names a critical finding first, whatever other severities are present', () => {
+    const odd = { ...f('info', 'Optional idea'), severity: 'info' };
+    const out = confidenceScore({ ...base, findings: [odd, f('critical', 'Anyone can edit any invoice'), f('critical', 'Token logged')] });
+    expect(out.advice).toBe('Do not merge until the 2 critical findings are fixed, starting with "Anyone can edit any invoice".');
+    const body = buildSummaryBody({ ...base, findings: [odd, f('critical', 'Token logged')] }, { posted: 1 });
+    expect(body.indexOf('Token logged')).toBeLessThan(body.indexOf('Optional idea'));
+  });
+
   it('gives no score to a free review made with local checks only', () => {
     expect(buildSummaryBody({ ...base, local: true }, { posted: 0 })).not.toContain('Confidence score');
   });
