@@ -44,6 +44,8 @@ const pr_feedback_service_1 = require("../pr-feedback/pr-feedback.service");
 const merge_readiness_1 = require("../common/merge-readiness");
 const finding_fingerprint_1 = require("../common/finding-fingerprint");
 const related_context_1 = require("../analysis/related-context");
+const definition_context_1 = require("../analysis/definition-context");
+const review_thresholds_1 = require("../common/review-thresholds");
 const review_rules_service_1 = require("../review-rules/review-rules.service");
 const pr_insights_1 = require("../pr-feedback/pr-insights");
 const inline_comment_1 = require("../pr-feedback/inline-comment");
@@ -204,14 +206,20 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
         for (const f of analyzable.slice(maxScanFiles))
             skipped.push({ path: f.path, reason: 'file_limit' });
         analyzable.splice(maxScanFiles);
-        if (opts.repoFiles?.length && !opts.localOnly) {
+        if (opts.repoFiles?.length && !opts.localOnly && (0, review_thresholds_1.toolEnabled)(rules.thresholds, 'repo-context')) {
             for (const f of analyzable) {
-                const context = [(0, related_context_1.relatedContextFor)(f, opts.repoFiles), (0, related_context_1.testContextFor)(f, opts.repoFiles)].filter(Boolean);
+                const context = [
+                    (0, definition_context_1.definitionContextFor)(f, opts.repoFiles),
+                    (0, related_context_1.relatedContextFor)(f, opts.repoFiles),
+                    (0, related_context_1.testContextFor)(f, opts.repoFiles),
+                ].filter(Boolean);
                 f.relatedContext = context.join('\n\n') || undefined;
             }
         }
         const secrets = (0, secrets_scanner_1.scanChangedLinesForSecrets)(analyzable);
-        const dependencyVulnerabilities = await (0, dependency_audit_1.auditChangedDependencies)(files).catch(() => null);
+        const dependencyVulnerabilities = (0, review_thresholds_1.toolEnabled)(rules.thresholds, 'dependencies')
+            ? await (0, dependency_audit_1.auditChangedDependencies)(files).catch(() => null)
+            : null;
         const repoContext = `Reviewing a pull/merge request — only the lines this PR/MR actually changed are in scope for each file. ${analyzable.length} file(s) changed.`;
         const job = await this.gateAndCreateJob(actor, analyzable, providerName, {
             sourceName: meta.sourceName,
@@ -283,11 +291,12 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
         const suppressFingerprints = rules.suppress.map((r) => r.fingerprint).filter(Boolean);
         try {
             await this.prisma.scanJob.update({ where: { id: jobId }, data: { status: 'processing' } });
-            const limit = pLimit(5);
+            const limit = pLimit(Math.max(1, Math.floor(Number(this.config.get('REVIEW_CONCURRENCY'))) || 8));
             let filesFromCache = 0;
             let filesAiSkipped = 0;
             let anyFreshAiInvoked = false;
             const failures = [];
+            const progress = await this.progressReporter(jobId, files.length);
             const results = await Promise.all(files.map((file) => limit(async () => {
                 try {
                     const { result, fromCache, usage } = await this.pipeline.run({
@@ -318,6 +327,7 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
                             verdict: result.verdict,
                             findings: result.findings,
                             stage1: result.stage1,
+                            withdrawn: (0, cache_service_1.withdrawnJson)(result.withdrawn),
                             aiInvoked: result.aiInvoked,
                             fromCache,
                         },
@@ -326,17 +336,21 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
                         where: { id: jobId },
                         data: { filesScanned: { increment: 1 } },
                     });
+                    progress.fileDone();
                     return { path: file.path, result, usage };
                 }
                 catch (err) {
                     this.logger.warn(`Skipping ${file.path}: ${err.message}`);
                     failures.push({ path: file.path, reason: (0, review_failure_1.reviewFailureReason)(err) });
+                    progress.fileDone();
                     return null;
                 }
             })));
             if (files.length && failures.length === files.length) {
+                await progress.settle();
                 throw new Error(`The AI review couldn't run: ${failures[0].reason}`);
             }
+            await progress.allFilesDone();
             const succeededByFile = results.filter((r) => r !== null);
             const succeeded = succeededByFile.map((r) => r.result);
             const totalFindings = succeeded.reduce((sum, r) => sum + r.findings.length, 0);
@@ -437,6 +451,36 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             }
         }
     }
+    async progressReporter(jobId, total) {
+        const none = { fileDone: () => undefined, allFilesDone: () => Promise.resolve(), settle: () => Promise.resolve() };
+        if (total <= 3)
+            return none;
+        const job = await this.prisma.scanJob.findUnique({ where: { id: jobId }, select: { userId: true, prContext: true } });
+        const context = job?.prContext;
+        if (!job || !context)
+            return none;
+        let done = 0;
+        let last = Date.now();
+        let inFlight = Promise.resolve();
+        const send = (n) => this.prFeedback.progress(job.userId, context, n, total).catch((err) => {
+            this.logger.warn(`Progress update failed for scan ${jobId}: ${err.message}`);
+        });
+        return {
+            fileDone: () => {
+                done++;
+                if (done >= total || Date.now() - last < 15_000)
+                    return;
+                last = Date.now();
+                const n = done;
+                inFlight = inFlight.then(() => send(n));
+            },
+            allFilesDone: async () => {
+                await inFlight;
+                await send(total);
+            },
+            settle: () => inFlight,
+        };
+    }
     async republishPrFeedback(actor, id) {
         const job = await this.prisma.scanJob.findUnique({ where: { id } });
         if (!job || !(0, workspace_scope_1.canViewResource)(actor, job))
@@ -481,7 +525,16 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             confidence: f.confidence,
             failureScenario: f.failureScenario ?? null,
             testEvidence: f.testEvidence ?? null,
+            evidence: f.evidence ?? null,
+            verification: f.verification,
+            source: f.source,
         }))));
+        const withdrawn = job.files.flatMap((file) => (Array.isArray(file.withdrawn) ? file.withdrawn : []).map((w) => ({
+            path: file.path,
+            line: w.line,
+            title: w.title,
+            reason: w.reason,
+        })));
         const findings = all.filter((f) => f.severity !== 'info');
         const suggestions = all.filter((f) => f.severity === 'info');
         const insights = (job.prInsights ?? undefined);
@@ -500,6 +553,7 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             summary: job.summary ?? '',
             findings,
             ...(suggestions.length ? { suggestions } : {}),
+            ...(withdrawn.length ? { withdrawn } : {}),
             changedRanges: (job.changedRanges ?? undefined),
             scanUrl,
             readiness: (0, pr_insights_1.reconcileReadiness)((0, merge_readiness_1.readinessForScan)(job) ?? undefined, [
@@ -529,7 +583,7 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             : null;
         return { ...job, riskAggregation, tddAssessment, mergeReadiness: (0, merge_readiness_1.readinessForScan)(job) };
     }
-    async setFindingStatus(actor, scanFileId, findingIndex, status) {
+    async setFindingStatus(actor, scanFileId, findingIndex, status, feedback = {}) {
         if (!finding_schema_1.FINDING_STATUSES.includes(status)) {
             throw new common_1.BadRequestException(`status must be one of: ${finding_schema_1.FINDING_STATUSES.join(', ')}`);
         }
@@ -557,19 +611,32 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             const owner = { id: file.scanJob.userId, organizationId: file.scanJob.organizationId };
             const sourceRef = `app:${scanFileId}:${findingIndex}`;
             const f = findings[findingIndex];
-            if (status === 'wont_fix') {
+            if (status === 'open') {
+                await this.reviewRules.withdrawFeedback(owner, sourceRef);
+            }
+            else {
+                const wontFix = status === 'wont_fix';
                 await this.reviewRules.recordFeedback(owner, {
                     repo,
                     path: file.path,
                     category: f.category,
                     title: f.title,
-                    signal: 'wont_fix',
+                    signal: wontFix ? 'wont_fix' : 'accepted',
                     source: 'app',
                     sourceRef,
+                    reason: wontFix ? feedback.reason : null,
+                    comment: wontFix ? feedback.comment : null,
+                    context: {
+                        line: f.line,
+                        endLine: f.endLine,
+                        severity: f.severity,
+                        confidence: f.confidence,
+                        verification: f.verification,
+                        evidence: f.evidence,
+                        description: f.description,
+                        ref: file.scanJob.id,
+                    },
                 });
-            }
-            else {
-                await this.reviewRules.withdrawFeedback(owner, sourceRef);
             }
         }
         return updated;

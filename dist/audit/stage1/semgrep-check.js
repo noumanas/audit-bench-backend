@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.isSemgrepInstalled = void 0;
 exports.runSemgrep = runSemgrep;
 const child_process_1 = require("child_process");
 const promises_1 = require("fs/promises");
@@ -16,6 +17,8 @@ function checkSemgrepInstalled() {
         });
     });
 }
+const isSemgrepInstalled = () => checkSemgrepInstalled();
+exports.isSemgrepInstalled = isSemgrepInstalled;
 async function runSemgrep(code, filename) {
     const installed = await checkSemgrepInstalled();
     if (!installed) {

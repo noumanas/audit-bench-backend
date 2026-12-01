@@ -16,6 +16,8 @@ export interface Finding {
     evidence?: string | null;
     failureScenario?: string | null;
     testEvidence?: string | null;
+    verification?: 'confirmed' | 'uncertain';
+    source?: 'ai' | 'tool';
 }
 export interface AuditResult {
     verdict: Verdict;

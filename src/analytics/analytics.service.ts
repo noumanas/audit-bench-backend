@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { ScanSourceType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Finding } from '../common/finding.schema';
 import { clampScore, scoreForCategories, extraSecurityDeduction, extraDebtDeduction } from './scoring';
 import { WorkspaceActor, workspaceWhere } from '../common/workspace-scope';
+import { FindingsReport, buildFindingsReport } from './findings-report';
+import { PrReviewReport, buildPrReviewReport } from './pr-review-report';
 import type {
   AnalyticsOverview,
   AnalyticsTrend,
@@ -188,6 +191,82 @@ export class AnalyticsService {
       localOnlySkips,
       cacheSavingsPct: totalRuns ? clampScore(((cachedHits + localOnlySkips) / totalRuns) * 100) : 0,
     };
+  }
+
+  /**
+   * Findings across scans and pull request reviews in the window (see
+   * buildFindingsReport): the Security page ("security") and Analytics →
+   * Bugs caught ("all").
+   */
+  async findings(
+    actor: WorkspaceActor,
+    windowDays: number,
+    scope: 'security' | 'all',
+    repoFilter?: string,
+  ): Promise<FindingsReport> {
+    const since = new Date(Date.now() - windowDays * 86_400_000);
+    const scans = await this.prisma.scanJob.findMany({
+      where: {
+        ...workspaceWhere(actor),
+        createdAt: { gte: since },
+        ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+      },
+      select: {
+        id: true,
+        sourceName: true,
+        sourceType: true,
+        pullRequestUrl: true,
+        status: true,
+        error: true,
+        prPublishError: true,
+        fileCount: true,
+        filesScanned: true,
+        createdAt: true,
+        files: { select: { id: true, path: true, findings: true, findingStatuses: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: MAX_RESOURCES_PER_KIND,
+    });
+    return buildFindingsReport(scans, { windowDays, scope });
+  }
+
+  /** Pull request review analytics for the window, with the window before it for comparison (Analytics → PR reviews). */
+  async prReviews(actor: WorkspaceActor, windowDays: number, repoFilter?: string): Promise<PrReviewReport> {
+    const since = new Date(Date.now() - 2 * windowDays * 86_400_000);
+    const feedbackScope = actor.organizationId
+      ? { organizationId: actor.organizationId }
+      : { userId: actor.id, organizationId: null };
+    const [scans, feedback] = await Promise.all([
+      this.prisma.scanJob.findMany({
+        where: {
+          ...workspaceWhere(actor),
+          createdAt: { gte: since },
+          sourceType: { in: [...PR_REVIEW_SOURCE_TYPES] as ScanSourceType[] },
+          ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+        },
+        select: {
+          sourceName: true,
+          createdAt: true,
+          completedAt: true,
+          status: true,
+          verdict: true,
+          files: { select: { findings: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: MAX_RESOURCES_PER_KIND,
+      }),
+      this.prisma.findingFeedback.findMany({
+        where: {
+          ...feedbackScope,
+          createdAt: { gte: new Date(Date.now() - windowDays * 86_400_000) },
+          source: { in: ['outcome', 'reaction'] },
+          ...(repoFilter ? { repo: { contains: repoFilter, mode: 'insensitive' } } : {}),
+        },
+        select: { repo: true, signal: true, source: true, createdAt: true },
+        take: 20_000,
+      }),
+    ]);
+    return buildPrReviewReport(scans, feedback, { windowDays });
   }
 
   async repos(actor: WorkspaceActor): Promise<string[]> {

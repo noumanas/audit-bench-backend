@@ -10,15 +10,10 @@ export declare class RepositoryController {
         createdAt: Date;
         organizationId: string | null;
         userId: string;
-        aiInvoked: boolean;
         status: import(".prisma/client").$Enums.ScanStatus;
-        inputTokens: number;
-        outputTokens: number;
-        provider: string;
-        completedAt: Date | null;
         updatedAt: Date;
-        verdict: import(".prisma/client").$Enums.Verdict | null;
         summary: string | null;
+        aiInvoked: boolean;
         sourceName: string;
         sourceType: import(".prisma/client").$Enums.ScanSourceType;
         pullRequestUrl: string | null;
@@ -30,9 +25,11 @@ export declare class RepositoryController {
         prPublishError: string | null;
         prRepeatStats: import("@prisma/client/runtime/library").JsonValue | null;
         prInsights: import("@prisma/client/runtime/library").JsonValue | null;
+        provider: string;
         framework: string | null;
         fileCount: number;
         filesScanned: number;
+        verdict: import(".prisma/client").$Enums.Verdict | null;
         dependencyGraph: import("@prisma/client/runtime/library").JsonValue | null;
         circularImports: import("@prisma/client/runtime/library").JsonValue | null;
         deadCode: import("@prisma/client/runtime/library").JsonValue | null;
@@ -46,10 +43,13 @@ export declare class RepositoryController {
         skippedFiles: import("@prisma/client/runtime/library").JsonValue | null;
         filesFromCache: number;
         filesAiSkipped: number;
+        inputTokens: number;
+        outputTokens: number;
         shareId: string | null;
         isPublic: boolean;
         localOnly: boolean;
         requesterIpHash: string | null;
+        completedAt: Date | null;
     }>;
     findRecent(user: RequestUser, limit?: string): Promise<{
         error: string | null;
@@ -57,15 +57,10 @@ export declare class RepositoryController {
         createdAt: Date;
         organizationId: string | null;
         userId: string;
-        aiInvoked: boolean;
         status: import(".prisma/client").$Enums.ScanStatus;
-        inputTokens: number;
-        outputTokens: number;
-        provider: string;
-        completedAt: Date | null;
         updatedAt: Date;
-        verdict: import(".prisma/client").$Enums.Verdict | null;
         summary: string | null;
+        aiInvoked: boolean;
         sourceName: string;
         sourceType: import(".prisma/client").$Enums.ScanSourceType;
         pullRequestUrl: string | null;
@@ -77,9 +72,11 @@ export declare class RepositoryController {
         prPublishError: string | null;
         prRepeatStats: import("@prisma/client/runtime/library").JsonValue | null;
         prInsights: import("@prisma/client/runtime/library").JsonValue | null;
+        provider: string;
         framework: string | null;
         fileCount: number;
         filesScanned: number;
+        verdict: import(".prisma/client").$Enums.Verdict | null;
         dependencyGraph: import("@prisma/client/runtime/library").JsonValue | null;
         circularImports: import("@prisma/client/runtime/library").JsonValue | null;
         deadCode: import("@prisma/client/runtime/library").JsonValue | null;
@@ -93,10 +90,13 @@ export declare class RepositoryController {
         skippedFiles: import("@prisma/client/runtime/library").JsonValue | null;
         filesFromCache: number;
         filesAiSkipped: number;
+        inputTokens: number;
+        outputTokens: number;
         shareId: string | null;
         isPublic: boolean;
         localOnly: boolean;
         requesterIpHash: string | null;
+        completedAt: Date | null;
     }[]>;
     findOne(user: RequestUser, id: string): Promise<{
         riskAggregation: import("./risk-aggregation").RiskAggregation | null;
@@ -105,30 +105,26 @@ export declare class RepositoryController {
         files: {
             id: string;
             createdAt: Date;
-            aiInvoked: boolean;
             path: string;
-            language: string | null;
+            aiInvoked: boolean;
+            fromCache: boolean;
             verdict: import(".prisma/client").$Enums.Verdict | null;
             findings: import("@prisma/client/runtime/library").JsonValue;
-            findingStatuses: import("@prisma/client/runtime/library").JsonValue | null;
             stage1: import("@prisma/client/runtime/library").JsonValue | null;
-            fromCache: boolean;
+            withdrawn: import("@prisma/client/runtime/library").JsonValue | null;
+            language: string | null;
             scanJobId: string;
+            findingStatuses: import("@prisma/client/runtime/library").JsonValue | null;
         }[];
         error: string | null;
         id: string;
         createdAt: Date;
         organizationId: string | null;
         userId: string;
-        aiInvoked: boolean;
         status: import(".prisma/client").$Enums.ScanStatus;
-        inputTokens: number;
-        outputTokens: number;
-        provider: string;
-        completedAt: Date | null;
         updatedAt: Date;
-        verdict: import(".prisma/client").$Enums.Verdict | null;
         summary: string | null;
+        aiInvoked: boolean;
         sourceName: string;
         sourceType: import(".prisma/client").$Enums.ScanSourceType;
         pullRequestUrl: string | null;
@@ -140,9 +136,11 @@ export declare class RepositoryController {
         prPublishError: string | null;
         prRepeatStats: import("@prisma/client/runtime/library").JsonValue | null;
         prInsights: import("@prisma/client/runtime/library").JsonValue | null;
+        provider: string;
         framework: string | null;
         fileCount: number;
         filesScanned: number;
+        verdict: import(".prisma/client").$Enums.Verdict | null;
         dependencyGraph: import("@prisma/client/runtime/library").JsonValue | null;
         circularImports: import("@prisma/client/runtime/library").JsonValue | null;
         deadCode: import("@prisma/client/runtime/library").JsonValue | null;
@@ -156,10 +154,13 @@ export declare class RepositoryController {
         skippedFiles: import("@prisma/client/runtime/library").JsonValue | null;
         filesFromCache: number;
         filesAiSkipped: number;
+        inputTokens: number;
+        outputTokens: number;
         shareId: string | null;
         isPublic: boolean;
         localOnly: boolean;
         requesterIpHash: string | null;
+        completedAt: Date | null;
     }>;
     remove(user: RequestUser, id: string): Promise<{
         deleted: boolean;
@@ -171,14 +172,15 @@ export declare class RepositoryController {
     setFindingStatus(user: RequestUser, scanFileId: string, index: number, dto: UpdateFindingStatusDto): Promise<{
         id: string;
         createdAt: Date;
-        aiInvoked: boolean;
         path: string;
-        language: string | null;
+        aiInvoked: boolean;
+        fromCache: boolean;
         verdict: import(".prisma/client").$Enums.Verdict | null;
         findings: import("@prisma/client/runtime/library").JsonValue;
-        findingStatuses: import("@prisma/client/runtime/library").JsonValue | null;
         stage1: import("@prisma/client/runtime/library").JsonValue | null;
-        fromCache: boolean;
+        withdrawn: import("@prisma/client/runtime/library").JsonValue | null;
+        language: string | null;
         scanJobId: string;
+        findingStatuses: import("@prisma/client/runtime/library").JsonValue | null;
     }>;
 }

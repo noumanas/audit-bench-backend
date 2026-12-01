@@ -9,6 +9,8 @@ export declare class AnalyticsController {
     constructor(analyticsService: AnalyticsService, doraService: DoraService, quota: QuotaService);
     overview(user: RequestUser, days?: string, repo?: string): Promise<import("./analytics.types").AnalyticsOverview>;
     trend(user: RequestUser, days?: string, repo?: string): Promise<import("./analytics.types").AnalyticsTrend>;
+    findings(user: RequestUser, days?: string, repo?: string, scope?: string): Promise<import("./findings-report").FindingsReport>;
+    prReviews(user: RequestUser, days?: string, repo?: string): Promise<import("./pr-review-report").PrReviewReport>;
     repos(user: RequestUser): Promise<string[]>;
     doraRepos(user: RequestUser): Promise<string[]>;
     dora(user: RequestUser, repo?: string, days?: string): Promise<import("./dora").DoraMetrics>;

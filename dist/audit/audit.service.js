@@ -15,6 +15,7 @@ const prisma_service_1 = require("../prisma/prisma.service");
 const llm_service_1 = require("../llm/llm.service");
 const quota_service_1 = require("../quota/quota.service");
 const pipeline_service_1 = require("./pipeline.service");
+const cache_service_1 = require("./cache.service");
 const language_1 = require("../common/language");
 const workspace_scope_1 = require("../common/workspace-scope");
 const finding_schema_1 = require("../common/finding.schema");
@@ -44,6 +45,7 @@ let AuditService = class AuditService {
             summary: result.summary,
             findings: result.findings,
             stage1: result.stage1,
+            withdrawn: (0, cache_service_1.withdrawnJson)(result.withdrawn),
             aiInvoked: result.aiInvoked,
             fromCache,
             inputTokens: usage.inputTokens,

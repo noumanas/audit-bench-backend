@@ -54,14 +54,19 @@ function stage1ToFindings(stage1, thresholds = review_thresholds_1.DEFAULT_THRES
         });
     }
     for (const p of stage1.python) {
+        const bug = /^ruff\/(?!S)/.test(p.ruleId);
         findings.push({
             severity: p.severity === 'error' ? 'high' : 'medium',
-            category: 'Security',
-            title: `Python check: ${p.ruleId}`,
+            category: bug ? 'Logic' : 'Security',
+            title: p.title ?? `Python check: ${p.ruleId}`,
             line: p.line || null,
             description: p.message,
-            rootCause: 'Python local audit matched a risky pattern.',
-            suggestedFix: 'Review the code path and replace the risky pattern with a safer alternative.',
+            rootCause: p.ruleId.startsWith('ruff/')
+                ? `Found by Ruff's ${p.ruleId.slice(5)} check, which reads the code's syntax tree.`
+                : `Matched the local rule ${p.ruleId}.`,
+            suggestedFix: bug
+                ? 'Fix the code so it runs as intended: define or import the name, or correct the statement.'
+                : 'Review the code path and replace the risky pattern with a safer alternative.',
             examplePatch: null,
             confidence: p.severity === 'error' ? 0.9 : 0.75,
         });
@@ -109,7 +114,7 @@ function stage1ToFindings(stage1, thresholds = review_thresholds_1.DEFAULT_THRES
             });
         }
     }
-    for (const fn of stage1.functions) {
+    for (const fn of (0, review_thresholds_1.toolEnabled)(thresholds, 'complexity') ? stage1.functions : []) {
         if (stage1.riskyFunctions.some((r) => r.fn.name === fn.name))
             continue;
         const finding = complexityFinding(fn, thresholds);

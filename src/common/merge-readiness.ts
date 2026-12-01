@@ -7,6 +7,8 @@ export interface PrSnapshot {
   repo: string;
   number: number;
   title: string;
+  /** The PR author's login. Absent on reviews from before it was recorded. */
+  author?: string | null;
   /** The PR description, trimmed — read by the review's pre-merge checks. */
   body?: string | null;
   url: string;

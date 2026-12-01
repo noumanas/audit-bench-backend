@@ -138,10 +138,10 @@ export declare class UsersController {
             organizationId: string | null;
             userId: string;
             status: import(".prisma/client").$Enums.PlanRequestStatus;
-            requestedPlanId: string;
             reviewedById: string | null;
             note: string | null;
             reviewedAt: Date | null;
+            requestedPlanId: string;
         };
         user?: undefined;
     }>;
@@ -176,10 +176,10 @@ export declare class UsersController {
         organizationId: string | null;
         userId: string;
         status: import(".prisma/client").$Enums.PlanRequestStatus;
-        requestedPlanId: string;
         reviewedById: string | null;
         note: string | null;
         reviewedAt: Date | null;
+        requestedPlanId: string;
     })[]>;
     getBadgeToken(user: RequestUser): Promise<{
         badgeToken: string;

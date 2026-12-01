@@ -11,10 +11,12 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuditCacheService = exports.REVIEW_ENGINE_VERSION = void 0;
 exports.cacheExtraKey = cacheExtraKey;
+exports.withdrawnJson = withdrawnJson;
 const common_1 = require("@nestjs/common");
 const crypto_1 = require("crypto");
+const client_1 = require("@prisma/client");
 const prisma_service_1 = require("../prisma/prisma.service");
-exports.REVIEW_ENGINE_VERSION = 'engine-v2';
+exports.REVIEW_ENGINE_VERSION = 'engine-v3';
 function cacheExtraKey(rulesKey, relatedContext, mode) {
     const parts = [
         rulesKey,
@@ -53,6 +55,7 @@ let AuditCacheService = class AuditCacheService {
             findings: hit.findings,
             stage1: hit.stage1 ?? null,
             aiInvoked: hit.aiInvoked,
+            withdrawn: hit.withdrawn ?? undefined,
         };
     }
     async store(contentHash, result) {
@@ -64,6 +67,7 @@ let AuditCacheService = class AuditCacheService {
                 summary: result.summary,
                 findings: result.findings,
                 stage1: result.stage1,
+                withdrawn: withdrawnJson(result.withdrawn),
                 aiInvoked: result.aiInvoked,
             },
             update: {
@@ -71,6 +75,7 @@ let AuditCacheService = class AuditCacheService {
                 summary: result.summary,
                 findings: result.findings,
                 stage1: result.stage1,
+                withdrawn: withdrawnJson(result.withdrawn),
                 aiInvoked: result.aiInvoked,
             },
         });
@@ -81,4 +86,7 @@ exports.AuditCacheService = AuditCacheService = __decorate([
     (0, common_1.Injectable)(),
     __metadata("design:paramtypes", [prisma_service_1.PrismaService])
 ], AuditCacheService);
+function withdrawnJson(withdrawn) {
+    return withdrawn?.length ? withdrawn : client_1.Prisma.DbNull;
+}
 //# sourceMappingURL=cache.service.js.map

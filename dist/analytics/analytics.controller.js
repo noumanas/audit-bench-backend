@@ -40,6 +40,12 @@ let AnalyticsController = class AnalyticsController {
     trend(user, days, repo) {
         return this.analyticsService.trend(user, parseWindowDays(days, 30), repo || undefined);
     }
+    findings(user, days, repo, scope) {
+        return this.analyticsService.findings(user, parseWindowDays(days, 30), scope === 'all' ? 'all' : 'security', repo || undefined);
+    }
+    prReviews(user, days, repo) {
+        return this.analyticsService.prReviews(user, parseWindowDays(days, 30), repo || undefined);
+    }
     repos(user) {
         return this.analyticsService.repos(user);
     }
@@ -71,6 +77,25 @@ __decorate([
     __metadata("design:paramtypes", [Object, String, String]),
     __metadata("design:returntype", void 0)
 ], AnalyticsController.prototype, "trend", null);
+__decorate([
+    (0, common_1.Get)('findings'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Query)('days')),
+    __param(2, (0, common_1.Query)('repo')),
+    __param(3, (0, common_1.Query)('scope')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, String]),
+    __metadata("design:returntype", void 0)
+], AnalyticsController.prototype, "findings", null);
+__decorate([
+    (0, common_1.Get)('pr-reviews'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Query)('days')),
+    __param(2, (0, common_1.Query)('repo')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String]),
+    __metadata("design:returntype", void 0)
+], AnalyticsController.prototype, "prReviews", null);
 __decorate([
     (0, common_1.Get)('repos'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),

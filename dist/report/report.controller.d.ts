@@ -17,6 +17,7 @@ export declare class ReportController {
         outputTokens: number;
         findings: import("@prisma/client/runtime/library").JsonValue;
         stage1: import("@prisma/client/runtime/library").JsonValue | null;
+        withdrawn: import("@prisma/client/runtime/library").JsonValue | null;
         filename: string;
         language: string | null;
         findingStatuses: import("@prisma/client/runtime/library").JsonValue | null;
@@ -32,6 +33,7 @@ export declare class ReportController {
             verdict: import(".prisma/client").$Enums.Verdict | null;
             findings: import("@prisma/client/runtime/library").JsonValue;
             stage1: import("@prisma/client/runtime/library").JsonValue | null;
+            withdrawn: import("@prisma/client/runtime/library").JsonValue | null;
             language: string | null;
             scanJobId: string;
             findingStatuses: import("@prisma/client/runtime/library").JsonValue | null;

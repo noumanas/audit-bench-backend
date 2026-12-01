@@ -33,6 +33,11 @@ import {
 } from '../pr-feedback/check-run';
 import { GithubPull, fetchCiChecks, refetchIfMergeabilityPending, toPrSnapshot } from '../common/github-pr-snapshot';
 import type { DoraDeployment, DoraPullRequest } from '../analytics/dora';
+import { WorkspaceActor, workspaceWhere } from '../common/workspace-scope';
+
+/** Pull requests checked per refresh, and how often one person can ask. */
+const PR_STATE_REFRESH_LIMIT = 30;
+const PR_STATE_REFRESH_COOLDOWN_MS = 60_000;
 
 const GITHUB_API = 'https://api.github.com';
 /** Repos larger than this (GitHub reports KB) are reviewed without related-code context. */
@@ -156,6 +161,70 @@ export class GithubService implements OnModuleInit, PrPublisher {
         ? `The Audit Bench Ai GitHub App isn't installed on ${owner}. Install it there and choose this repository, or connect a GitHub token.`
         : 'Connect GitHub first: install the Audit Bench Ai GitHub App on just the repositories you want reviewed, or connect a token.',
     );
+  }
+
+  private readonly prStateRefreshedAt = new Map<string, number>();
+
+  /**
+   * Asks GitHub where recently reviewed pull requests still marked open now
+   * stand, for reviews from before merge/close events were recorded or from
+   * repositories without a webhook. Uses each review's own access (token or
+   * App installation); a PR it can't reach is left as it was. At most once a
+   * minute per person, and the 30 newest open PRs.
+   */
+  async refreshPullRequestStates(actor: WorkspaceActor): Promise<{ checked: number; updated: number; skipped?: string }> {
+    const last = this.prStateRefreshedAt.get(actor.id) ?? 0;
+    if (Date.now() - last < PR_STATE_REFRESH_COOLDOWN_MS) return { checked: 0, updated: 0, skipped: 'refreshed recently' };
+    this.prStateRefreshedAt.set(actor.id, Date.now());
+
+    const scans = await this.prisma.scanJob.findMany({
+      where: {
+        ...workspaceWhere(actor),
+        sourceType: 'github_pr',
+        OR: [{ prState: 'open' }, { prState: null }],
+        createdAt: { gte: new Date(Date.now() - 120 * 86_400_000) },
+      },
+      select: { sourceName: true, prContext: true, userId: true },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+    const seen = new Set<string>();
+    const targets = scans.filter((s) => {
+      const key = s.sourceName.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, PR_STATE_REFRESH_LIMIT);
+
+    let updated = 0;
+    const limit = pLimit(5);
+    await Promise.all(
+      targets.map((s) =>
+        limit(async () => {
+          const ctx = s.prContext as { owner?: string; repo?: string; pullNumber?: number } | null;
+          const m = /^([^/]+)\/(.+)#(\d+)$/.exec(s.sourceName);
+          const owner = ctx?.owner ?? m?.[1];
+          const repo = ctx?.repo ?? m?.[2];
+          const number = ctx?.pullNumber ?? (m ? Number(m[3]) : undefined);
+          if (!owner || !repo || !number) return;
+          try {
+            const token = await this.requireToken(await this.authFor(s.userId, owner));
+            const res = await fetch(`${GITHUB_API}/repos/${repoApiPath(owner, repo)}/pulls/${number}`, { headers: this.authHeaders(token) });
+            if (!res.ok) return;
+            const pr = (await res.json()) as GithubPull;
+            const state = pr.merged ? 'merged' : pr.state === 'closed' ? 'closed' : 'open';
+            const { count } = await this.prisma.scanJob.updateMany({
+              where: { sourceType: 'github_pr', sourceName: { equals: s.sourceName, mode: 'insensitive' } },
+              data: { prState: state, prStateAt: new Date() },
+            });
+            if (state !== 'open') updated += count > 0 ? 1 : 0;
+          } catch {
+            // No access any more (token revoked, App uninstalled): keep the last known state.
+          }
+        }),
+      ),
+    );
+    return { checked: targets.length, updated };
   }
 
   /** Repositories the user can scan: through their token, or every App installation they've linked. */

@@ -34,7 +34,22 @@ export declare const findingSchema: z.ZodObject<{
     evidence: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     failureScenario: z.ZodOptional<z.ZodNullable<z.ZodString>>;
     testEvidence: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+    verification: z.ZodOptional<z.ZodEnum<{
+        confirmed: "confirmed";
+        uncertain: "uncertain";
+    }>>;
+    source: z.ZodOptional<z.ZodEnum<{
+        ai: "ai";
+        tool: "tool";
+    }>>;
 }, z.core.$strip>;
+export interface WithdrawnFinding {
+    title: string;
+    severity: string;
+    category: string;
+    line: number | null;
+    reason: string;
+}
 export declare const auditResultSchema: z.ZodObject<{
     verdict: z.ZodEnum<{
         pass: "pass";
@@ -76,6 +91,14 @@ export declare const auditResultSchema: z.ZodObject<{
         evidence: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         failureScenario: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         testEvidence: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+        verification: z.ZodOptional<z.ZodEnum<{
+            confirmed: "confirmed";
+            uncertain: "uncertain";
+        }>>;
+        source: z.ZodOptional<z.ZodEnum<{
+            ai: "ai";
+            tool: "tool";
+        }>>;
     }, z.core.$strip>>;
 }, z.core.$strip>;
 export type Finding = z.infer<typeof findingSchema>;

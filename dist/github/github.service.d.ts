@@ -68,6 +68,9 @@ export declare class GithubService implements OnModuleInit, PrPublisher {
     private withoutRepeats;
     private postCheckRun;
     startReviewStatus(auth: GithubAuth, owner: string, repo: string, sha: string): Promise<number | undefined>;
+    progress(userId: string, context: Extract<PrContext, {
+        kind: 'github';
+    }>, done: number, total: number): Promise<void>;
     fail(userId: string, context: Extract<PrContext, {
         kind: 'github';
     }>, reason: string): Promise<void>;

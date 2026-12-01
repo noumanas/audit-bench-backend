@@ -25,15 +25,10 @@ export declare class GitlabController {
         createdAt: Date;
         organizationId: string | null;
         userId: string;
-        aiInvoked: boolean;
         status: import(".prisma/client").$Enums.ScanStatus;
-        inputTokens: number;
-        outputTokens: number;
-        provider: string;
-        completedAt: Date | null;
         updatedAt: Date;
-        verdict: import(".prisma/client").$Enums.Verdict | null;
         summary: string | null;
+        aiInvoked: boolean;
         sourceName: string;
         sourceType: import(".prisma/client").$Enums.ScanSourceType;
         pullRequestUrl: string | null;
@@ -45,9 +40,11 @@ export declare class GitlabController {
         prPublishError: string | null;
         prRepeatStats: import("@prisma/client/runtime/library").JsonValue | null;
         prInsights: import("@prisma/client/runtime/library").JsonValue | null;
+        provider: string;
         framework: string | null;
         fileCount: number;
         filesScanned: number;
+        verdict: import(".prisma/client").$Enums.Verdict | null;
         dependencyGraph: import("@prisma/client/runtime/library").JsonValue | null;
         circularImports: import("@prisma/client/runtime/library").JsonValue | null;
         deadCode: import("@prisma/client/runtime/library").JsonValue | null;
@@ -61,10 +58,13 @@ export declare class GitlabController {
         skippedFiles: import("@prisma/client/runtime/library").JsonValue | null;
         filesFromCache: number;
         filesAiSkipped: number;
+        inputTokens: number;
+        outputTokens: number;
         shareId: string | null;
         isPublic: boolean;
         localOnly: boolean;
         requesterIpHash: string | null;
+        completedAt: Date | null;
     }>;
     reviewMr(user: RequestUser, dto: ReviewMrDto): Promise<{
         error: string | null;
@@ -72,15 +72,10 @@ export declare class GitlabController {
         createdAt: Date;
         organizationId: string | null;
         userId: string;
-        aiInvoked: boolean;
         status: import(".prisma/client").$Enums.ScanStatus;
-        inputTokens: number;
-        outputTokens: number;
-        provider: string;
-        completedAt: Date | null;
         updatedAt: Date;
-        verdict: import(".prisma/client").$Enums.Verdict | null;
         summary: string | null;
+        aiInvoked: boolean;
         sourceName: string;
         sourceType: import(".prisma/client").$Enums.ScanSourceType;
         pullRequestUrl: string | null;
@@ -92,9 +87,11 @@ export declare class GitlabController {
         prPublishError: string | null;
         prRepeatStats: import("@prisma/client/runtime/library").JsonValue | null;
         prInsights: import("@prisma/client/runtime/library").JsonValue | null;
+        provider: string;
         framework: string | null;
         fileCount: number;
         filesScanned: number;
+        verdict: import(".prisma/client").$Enums.Verdict | null;
         dependencyGraph: import("@prisma/client/runtime/library").JsonValue | null;
         circularImports: import("@prisma/client/runtime/library").JsonValue | null;
         deadCode: import("@prisma/client/runtime/library").JsonValue | null;
@@ -108,9 +105,12 @@ export declare class GitlabController {
         skippedFiles: import("@prisma/client/runtime/library").JsonValue | null;
         filesFromCache: number;
         filesAiSkipped: number;
+        inputTokens: number;
+        outputTokens: number;
         shareId: string | null;
         isPublic: boolean;
         localOnly: boolean;
         requesterIpHash: string | null;
+        completedAt: Date | null;
     }>;
 }

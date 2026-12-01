@@ -23,6 +23,7 @@ const kimi_provider_1 = require("./providers/kimi.provider");
 const xai_provider_1 = require("./providers/xai.provider");
 const mistral_provider_1 = require("./providers/mistral.provider");
 const minimax_provider_1 = require("./providers/minimax.provider");
+const types_1 = require("../common/types");
 function extractJson(raw) {
     const withoutFences = raw.replace(/```json|```/gi, '').trim();
     const start = withoutFences.indexOf('{');
@@ -66,17 +67,16 @@ let LlmService = LlmService_1 = class LlmService {
     }
     async completeStructured(providerName, prompt, schema, opts) {
         const withJsonReminder = (p) => (/\bjson\b/i.test(p) ? p : `${p}\n\nRespond with a JSON object.`);
-        const attempt = async (p) => {
-            const { text, usage } = await this.callProvider(providerName, withJsonReminder(p), { ...opts, jsonMode: true });
-            const json = JSON.parse(extractJson(text));
-            return { result: schema.parse(json), usage };
-        };
+        const call = (p) => this.callProvider(providerName, withJsonReminder(p), { ...opts, jsonMode: true });
+        const parse = (text) => schema.parse(JSON.parse(extractJson(text)));
+        const first = await call(prompt);
         try {
-            return await attempt(prompt);
+            return { result: parse(first.text), usage: first.usage };
         }
         catch {
             const repairPrompt = `${prompt}\n\nYour previous response could not be parsed. Return ONLY a single valid JSON object matching the required shape — no markdown fences, no commentary, no trailing text.`;
-            return attempt(repairPrompt);
+            const second = await call(repairPrompt);
+            return { result: parse(second.text), usage: (0, types_1.addUsage)(first.usage, second.usage) };
         }
     }
 };

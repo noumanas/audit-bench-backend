@@ -33,4 +33,5 @@ export declare class PipelineService {
     private readonly logger;
     constructor(llm: LlmService, cache: AuditCacheService);
     run(input: PipelineInput, opts?: PipelineOptions): Promise<PipelineOutput>;
+    private verifySevere;
 }

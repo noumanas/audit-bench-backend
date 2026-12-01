@@ -47,7 +47,10 @@ let RepositoryController = class RepositoryController {
         return this.repositoryService.republishPrFeedback(user, id);
     }
     setFindingStatus(user, scanFileId, index, dto) {
-        return this.repositoryService.setFindingStatus(user, scanFileId, index, dto.status);
+        return this.repositoryService.setFindingStatus(user, scanFileId, index, dto.status, {
+            reason: dto.reason,
+            comment: dto.comment,
+        });
     }
 };
 exports.RepositoryController = RepositoryController;

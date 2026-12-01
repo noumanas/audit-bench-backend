@@ -1,0 +1,168 @@
+import type { Finding, FindingStatus, FindingStatuses } from '../common/finding.schema';
+
+/** The scan fields the findings report reads (see AnalyticsService.findings). */
+export interface ReportScan {
+  id: string;
+  sourceName: string;
+  sourceType: string;
+  pullRequestUrl: string | null;
+  status: string;
+  error: string | null;
+  prPublishError: string | null;
+  fileCount: number;
+  filesScanned: number;
+  createdAt: Date;
+  files: Array<{ id: string; path: string; findings: unknown; findingStatuses: unknown }>;
+}
+
+export type ReportSeverity = 'critical' | 'high' | 'medium' | 'low';
+const SEVERITIES: ReportSeverity[] = ['critical', 'high', 'medium', 'low'];
+const PR_SOURCES = new Set(['github_pr', 'gitlab_mr', 'bitbucket_pr']);
+/** Newest findings returned for the table; the counts and chart use all of them. */
+export const MAX_REPORT_FINDINGS = 500;
+
+export interface ReportFinding {
+  scanId: string;
+  scanFileId: string;
+  index: number;
+  title: string;
+  severity: ReportSeverity;
+  category: string;
+  path: string;
+  line: number | null;
+  sourceName: string;
+  sourceType: string;
+  pullRequest: boolean;
+  pullRequestUrl: string | null;
+  createdAt: string;
+  status: FindingStatus;
+  verification?: 'confirmed' | 'uncertain';
+  source?: 'ai' | 'tool';
+}
+
+export interface FindingsReport {
+  windowDays: number;
+  scope: 'security' | 'all';
+  /** Open findings (not marked won't fix) by severity, and how many reviews they're spread over. */
+  open: Record<ReportSeverity, { findings: number; reviews: number }>;
+  /** New findings per day, by severity, oldest first, one entry per day in the window. */
+  byDay: Array<{ date: string } & Record<ReportSeverity, number>>;
+  /** Repositories with the most open findings. */
+  topRepos: Array<{ repo: string; open: number }>;
+  /** Share of findings with each outcome, for "addressed rate". */
+  statusCounts: Record<FindingStatus, number>;
+  findings: ReportFinding[];
+  totalFindings: number;
+  /** Reviews that didn't finish or weren't posted, so their findings may be incomplete. */
+  incomplete: Array<{ id: string; sourceName: string; pullRequestUrl: string | null; reason: string; createdAt: string }>;
+}
+
+const day = (d: Date) => d.toISOString().slice(0, 10);
+
+/** "acme/api #12" → "acme/api": the repository a scan's source name belongs to. */
+export function repoOf(sourceName: string): string {
+  return sourceName.replace(/\s*[#!]\d+$/, '').trim() || sourceName;
+}
+
+function incompleteReason(s: ReportScan): string | null {
+  if (s.status === 'failed') return s.error ? `The review failed: ${s.error}` : 'The review failed.';
+  if (s.status !== 'completed') return null;
+  if (s.fileCount > 0 && s.filesScanned < s.fileCount) {
+    return `Only ${s.filesScanned} of ${s.fileCount} files were reviewed.`;
+  }
+  if (PR_SOURCES.has(s.sourceType) && s.prPublishError) return `Reviewed, but not posted to the pull request: ${s.prPublishError}`;
+  return null;
+}
+
+/**
+ * Findings across a workspace's scans and pull request reviews: what's
+ * open by severity, what arrived each day, and the newest findings with
+ * where they are. "security" keeps only Security findings; "all" is every
+ * finding (the "bugs caught" view). Optional ("info") suggestions are left out.
+ */
+export function buildFindingsReport(
+  scans: ReportScan[],
+  opts: { windowDays: number; scope: 'security' | 'all'; now?: Date },
+): FindingsReport {
+  const now = opts.now ?? new Date();
+  const days: string[] = [];
+  for (let i = opts.windowDays - 1; i >= 0; i--) days.push(day(new Date(now.getTime() - i * 86_400_000)));
+  const byDay = new Map(days.map((d) => [d, { date: d, critical: 0, high: 0, medium: 0, low: 0 }]));
+
+  const open = Object.fromEntries(SEVERITIES.map((s) => [s, { findings: 0, reviews: new Set<string>() }])) as Record<
+    ReportSeverity,
+    { findings: number; reviews: Set<string> }
+  >;
+  const repoOpen = new Map<string, number>();
+  const statusCounts: Record<FindingStatus, number> = { open: 0, in_progress: 0, wont_fix: 0 };
+  const findings: ReportFinding[] = [];
+  const incomplete: FindingsReport['incomplete'] = [];
+
+  for (const scan of scans) {
+    const reason = incompleteReason(scan);
+    if (reason) {
+      incomplete.push({
+        id: scan.id,
+        sourceName: scan.sourceName,
+        pullRequestUrl: scan.pullRequestUrl,
+        reason,
+        createdAt: scan.createdAt.toISOString(),
+      });
+    }
+    for (const file of scan.files) {
+      const list = (Array.isArray(file.findings) ? file.findings : []) as Finding[];
+      const statuses = (file.findingStatuses ?? {}) as FindingStatuses;
+      list.forEach((f, index) => {
+        if (!f || !SEVERITIES.includes(f.severity as ReportSeverity)) return;
+        if (opts.scope === 'security' && f.category !== 'Security') return;
+        const severity = f.severity as ReportSeverity;
+        const status: FindingStatus = statuses[index] ?? 'open';
+        statusCounts[status]++;
+        const bucket = byDay.get(day(scan.createdAt));
+        if (bucket) bucket[severity]++;
+        if (status !== 'wont_fix') {
+          open[severity].findings++;
+          open[severity].reviews.add(scan.id);
+          const repo = repoOf(scan.sourceName);
+          repoOpen.set(repo, (repoOpen.get(repo) ?? 0) + 1);
+        }
+        findings.push({
+          scanId: scan.id,
+          scanFileId: file.id,
+          index,
+          title: f.title,
+          severity,
+          category: f.category,
+          path: file.path,
+          line: f.line ?? null,
+          sourceName: scan.sourceName,
+          sourceType: scan.sourceType,
+          pullRequest: PR_SOURCES.has(scan.sourceType),
+          pullRequestUrl: scan.pullRequestUrl,
+          createdAt: scan.createdAt.toISOString(),
+          status,
+          ...(f.verification ? { verification: f.verification } : {}),
+          ...(f.source ? { source: f.source } : {}),
+        });
+      });
+    }
+  }
+
+  findings.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  return {
+    windowDays: opts.windowDays,
+    scope: opts.scope,
+    open: Object.fromEntries(
+      SEVERITIES.map((s) => [s, { findings: open[s].findings, reviews: open[s].reviews.size }]),
+    ) as FindingsReport['open'],
+    byDay: [...byDay.values()],
+    topRepos: [...repoOpen.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([repo, n]) => ({ repo, open: n })),
+    statusCounts,
+    findings: findings.slice(0, MAX_REPORT_FINDINGS),
+    totalFindings: findings.length,
+    incomplete: incomplete.slice(0, 20),
+  };
+}

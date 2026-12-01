@@ -27,6 +27,7 @@ const filter_to_ranges_1 = require("./stage1/filter-to-ranges");
 const finding_fingerprint_1 = require("../common/finding-fingerprint");
 const focused_prompt_1 = require("./stage2/focused-prompt");
 const calibrate_1 = require("./stage2/calibrate");
+const verify_findings_1 = require("./stage2/verify-findings");
 const review_thresholds_1 = require("../common/review-thresholds");
 const LOW_CONFIDENCE_THRESHOLD = 0.6;
 function pipelineRulesKey(input) {
@@ -62,7 +63,7 @@ let PipelineService = PipelineService_1 = class PipelineService {
         const fullStage1 = await (0, run_stage1_1.runStage1)(input.code, input.filename, thresholds);
         const stage1 = input.changedLineRanges ? (0, filter_to_ranges_1.filterStage1ToRanges)(fullStage1, input.changedLineRanges) : fullStage1;
         const ranges = input.changedLineRanges;
-        const baseFindings = keep((0, to_findings_1.stage1ToFindings)(stage1, thresholds).filter((f) => !ranges?.length || f.line == null || (0, diff_ranges_1.overlapsAny)(f.line, f.endLine ?? f.line, ranges)));
+        const baseFindings = keep((0, to_findings_1.stage1ToFindings)(stage1, thresholds).filter((f) => !ranges?.length || f.line == null || (0, diff_ranges_1.overlapsAny)(f.line, f.endLine ?? f.line, ranges))).map((f) => ({ ...f, source: 'tool' }));
         let result;
         let usage = types_1.ZERO_USAGE;
         if (!stage1.clean && input.localOnly) {
@@ -101,6 +102,7 @@ let PipelineService = PipelineService_1 = class PipelineService {
                     repoContext: input.repoContext,
                     focusAreas: input.focusAreas,
                     teamRules: input.teamRules,
+                    functions: stage1.functions,
                 })
                 : (0, focused_prompt_1.buildFocusedPrompt)({
                     filename: input.filename,
@@ -114,7 +116,8 @@ let PipelineService = PipelineService_1 = class PipelineService {
             const first = await this.llm.completeStructured(input.provider, prompt, finding_schema_1.auditResultSchema);
             let aiResult = first.result;
             usage = (0, types_1.addUsage)(usage, first.usage);
-            const needsEscalation = this.llm.hasEscalationModel(input.provider) &&
+            const needsEscalation = process.env.VERIFY_SEVERE_FINDINGS === 'false' &&
+                this.llm.hasEscalationModel(input.provider) &&
                 aiResult.findings.some((f) => f.confidence < LOW_CONFIDENCE_THRESHOLD && (f.severity === 'critical' || f.severity === 'high'));
             if (needsEscalation) {
                 try {
@@ -129,12 +132,20 @@ let PipelineService = PipelineService_1 = class PipelineService {
                 }
             }
             const allowInfo = diffReview && thresholds.optionalSuggestions;
-            const { findings: calibrated, report } = (0, calibrate_1.calibrateFindings)(allowInfo ? aiResult.findings : aiResult.findings.filter((f) => f.severity !== 'info'), thresholds);
+            const reviewed = aiResult.findings.map((f) => ({ ...f, verification: undefined, source: 'ai' }));
+            const { findings: calibrated, report } = (0, calibrate_1.calibrateFindings)(allowInfo ? reviewed : reviewed.filter((f) => f.severity !== 'info'), thresholds);
             if (report.unsupported || report.downgraded || report.duplicates) {
                 this.logger.log(`Calibrated ${input.filename}: ${report.unsupported} withheld (low confidence), ${report.downgraded} downgraded, ${report.duplicates} merged`);
             }
-            const aiFindings = keep(calibrated);
-            const untouched = aiFindings.length === aiResult.findings.length && !report.downgraded && !report.duplicates;
+            const kept = keep(calibrated);
+            const verified = await this.verifySevere(input, kept, diffReview);
+            if (verified.usage)
+                usage = (0, types_1.addUsage)(usage, verified.usage);
+            const aiFindings = verified.findings;
+            const untouched = aiFindings.length === aiResult.findings.length &&
+                !report.downgraded &&
+                !report.duplicates &&
+                !verified.changed;
             const findings = [...baseFindings, ...aiFindings];
             result = {
                 verdict: (0, verdict_1.worstVerdict)([
@@ -145,11 +156,44 @@ let PipelineService = PipelineService_1 = class PipelineService {
                 findings,
                 stage1,
                 aiInvoked: true,
+                ...(verified.withdrawn.length ? { withdrawn: verified.withdrawn } : {}),
             };
         }
         result = { ...result, stage1: result.stage1 ? (0, types_2.withoutSourceCode)(result.stage1) : result.stage1 };
         await this.cache.store(hash, result);
         return { result, fromCache: false, usage };
+    }
+    async verifySevere(input, findings, diffReview) {
+        const severe = findings.filter((f) => verify_findings_1.SEVERE.has(f.severity));
+        const off = process.env.VERIFY_SEVERE_FINDINGS === 'false' || !(0, review_thresholds_1.toolEnabled)(input.thresholds, 'second-check');
+        if (!severe.length || off)
+            return { findings, changed: false, withdrawn: [] };
+        try {
+            const prompt = (0, verify_findings_1.buildVerifyPrompt)({
+                filename: input.filename,
+                language: input.language,
+                code: input.code,
+                findings: severe,
+                changedRanges: diffReview ? input.changedLineRanges : undefined,
+                relatedContext: input.relatedContext,
+            });
+            const { result, usage } = await this.llm.completeStructured(input.provider, prompt, verify_findings_1.verifyResultSchema);
+            const { findings: out, report } = (0, verify_findings_1.applyVerification)(findings, severe, result.results);
+            if (report.rejected.length || report.uncertain) {
+                this.logger.log(`Verified ${input.filename}: ${report.confirmed} confirmed, ${report.uncertain} uncertain (downgraded), ${report.rejected.length} rejected` +
+                    (report.rejected.length ? ` [${report.rejected.map((r) => `${r.title}: ${r.reason}`).join(' | ')}]` : ''));
+            }
+            return {
+                findings: out,
+                changed: report.rejected.length > 0 || report.uncertain > 0,
+                withdrawn: report.rejected,
+                usage,
+            };
+        }
+        catch (err) {
+            this.logger.warn(`Verification of ${input.filename} failed, keeping findings as reviewed: ${err.message}`);
+            return { findings, changed: false, withdrawn: [] };
+        }
     }
 };
 exports.PipelineService = PipelineService;

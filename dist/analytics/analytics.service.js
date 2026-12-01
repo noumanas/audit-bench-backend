@@ -14,6 +14,8 @@ const common_1 = require("@nestjs/common");
 const prisma_service_1 = require("../prisma/prisma.service");
 const scoring_1 = require("./scoring");
 const workspace_scope_1 = require("../common/workspace-scope");
+const findings_report_1 = require("./findings-report");
+const pr_review_report_1 = require("./pr-review-report");
 const SEVERITY_RANK = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 const PR_REVIEW_SOURCE_TYPES = new Set(['github_pr', 'gitlab_mr', 'bitbucket_pr']);
 function average(values) {
@@ -140,6 +142,69 @@ let AnalyticsService = class AnalyticsService {
             localOnlySkips,
             cacheSavingsPct: totalRuns ? (0, scoring_1.clampScore)(((cachedHits + localOnlySkips) / totalRuns) * 100) : 0,
         };
+    }
+    async findings(actor, windowDays, scope, repoFilter) {
+        const since = new Date(Date.now() - windowDays * 86_400_000);
+        const scans = await this.prisma.scanJob.findMany({
+            where: {
+                ...(0, workspace_scope_1.workspaceWhere)(actor),
+                createdAt: { gte: since },
+                ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+            },
+            select: {
+                id: true,
+                sourceName: true,
+                sourceType: true,
+                pullRequestUrl: true,
+                status: true,
+                error: true,
+                prPublishError: true,
+                fileCount: true,
+                filesScanned: true,
+                createdAt: true,
+                files: { select: { id: true, path: true, findings: true, findingStatuses: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: MAX_RESOURCES_PER_KIND,
+        });
+        return (0, findings_report_1.buildFindingsReport)(scans, { windowDays, scope });
+    }
+    async prReviews(actor, windowDays, repoFilter) {
+        const since = new Date(Date.now() - 2 * windowDays * 86_400_000);
+        const feedbackScope = actor.organizationId
+            ? { organizationId: actor.organizationId }
+            : { userId: actor.id, organizationId: null };
+        const [scans, feedback] = await Promise.all([
+            this.prisma.scanJob.findMany({
+                where: {
+                    ...(0, workspace_scope_1.workspaceWhere)(actor),
+                    createdAt: { gte: since },
+                    sourceType: { in: [...PR_REVIEW_SOURCE_TYPES] },
+                    ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+                },
+                select: {
+                    sourceName: true,
+                    createdAt: true,
+                    completedAt: true,
+                    status: true,
+                    verdict: true,
+                    files: { select: { findings: true } },
+                },
+                orderBy: { createdAt: 'desc' },
+                take: MAX_RESOURCES_PER_KIND,
+            }),
+            this.prisma.findingFeedback.findMany({
+                where: {
+                    ...feedbackScope,
+                    createdAt: { gte: new Date(Date.now() - windowDays * 86_400_000) },
+                    source: { in: ['outcome', 'reaction'] },
+                    ...(repoFilter ? { repo: { contains: repoFilter, mode: 'insensitive' } } : {}),
+                },
+                select: { repo: true, signal: true, source: true, createdAt: true },
+                take: 20_000,
+            }),
+        ]);
+        return (0, pr_review_report_1.buildPrReviewReport)(scans, feedback, { windowDays });
     }
     async repos(actor) {
         const rows = await this.prisma.scanJob.findMany({

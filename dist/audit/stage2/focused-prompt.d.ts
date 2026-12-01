@@ -21,5 +21,9 @@ export interface DiffPromptOptions {
     repoContext?: string;
     focusAreas?: string[];
     teamRules?: string;
+    functions?: Array<{
+        startLine: number;
+        endLine: number;
+    }>;
 }
 export declare function buildDiffPrompt(opts: DiffPromptOptions): string;

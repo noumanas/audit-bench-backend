@@ -9,9 +9,9 @@ async function bootstrap() {
     const app = await core_1.NestFactory.create(app_module_1.AppModule);
     const trustProxy = process.env.TRUST_PROXY;
     if (trustProxy)
-        app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === 'true');
-    const allowedOrigins = (process.env.FRONTEND_ORIGIN || 'http://localhost:3000')
-        .split(',')
+        app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === "true");
+    const allowedOrigins = (process.env.FRONTEND_ORIGIN || "http://localhost:3000")
+        .split(",")
         .map((o) => o.trim())
         .filter(Boolean);
     app.enableCors({
@@ -27,9 +27,9 @@ async function bootstrap() {
     });
     app.useGlobalPipes(new common_1.ValidationPipe({ whitelist: true, transform: true }));
     app.use(cookieParser());
-    app.use('/web-vitals', (0, express_1.json)({ type: ['application/json', 'text/plain'] }));
+    app.use("/web-vitals", (0, express_1.json)({ type: ["application/json", "text/plain"] }));
     app.use((0, express_1.json)({
-        limit: '5mb',
+        limit: "5mb",
         verify: (req, _res, buf) => {
             req.rawBody = buf;
         },

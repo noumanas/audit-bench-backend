@@ -137,6 +137,8 @@ interface JobDataBase {
   shareId?: string;
   requesterIpHash?: string;
   prSnapshot?: Prisma.InputJsonValue;
+  /** PR/MR reviews: 'open', 'merged' or 'closed'. */
+  prState?: string;
   changedRanges?: Prisma.InputJsonValue;
   sourceType: ScanSourceType;
   pullRequestUrl?: string;
@@ -379,6 +381,7 @@ export class RepositoryService {
         isPublic: opts.isPublic,
         shareId: opts.shareId,
         requesterIpHash: opts.requesterIpHash,
+        prState: opts.prSnapshot?.merged ? 'merged' : opts.prSnapshot?.state === 'closed' ? 'closed' : 'open',
         // Counted here, after the language and size filter, so "not reviewed" is accurate.
         prSnapshot: opts.prSnapshot
           ? ({
@@ -750,6 +753,32 @@ export class RepositoryService {
       data: { ...data, ...(outcome.ok && outcome.repeats ? { prRepeatStats: { ...outcome.repeats } } : {}) },
     });
     return data;
+  }
+
+  /**
+   * Records where a pull request stands (merged, closed, reopened) on every
+   * review of it, from the host's webhook. GitHub and Bitbucket reviews are
+   * found by name ("owner/repo#12"); GitLab names differ between manual and
+   * automatic reviews, so those are found by project and merge request number.
+   */
+  async markPullRequestState(
+    target:
+      | { sourceType: 'github_pr' | 'bitbucket_pr'; sourceName: string }
+      | { sourceType: 'gitlab_mr'; projectId: number | string; mrIid: number },
+    state: 'open' | 'merged' | 'closed',
+  ): Promise<number> {
+    const where: Prisma.ScanJobWhereInput =
+      target.sourceType === 'gitlab_mr'
+        ? {
+            sourceType: 'gitlab_mr',
+            AND: [
+              { OR: [{ prContext: { path: ['projectId'], equals: Number(target.projectId) } }, { prContext: { path: ['projectId'], equals: String(target.projectId) } }] },
+              { prContext: { path: ['mrIid'], equals: target.mrIid } },
+            ],
+          }
+        : { sourceType: target.sourceType, sourceName: { equals: target.sourceName, mode: 'insensitive' } };
+    const { count } = await this.prisma.scanJob.updateMany({ where, data: { prState: state, prStateAt: new Date() } });
+    return count;
   }
 
   /** A finished PR review as the feedback posted to the pull request, rebuilt from what's stored. */

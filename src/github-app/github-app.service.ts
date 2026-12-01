@@ -13,7 +13,7 @@ import { TokenCryptoService } from '../common/token-crypto.service';
 import { requireJwtSecret } from '../auth/jwt-secret';
 import { GithubAppAuthService } from '../github/github-app-auth.service';
 import { GithubService } from '../github/github.service';
-import { WebhooksService } from '../webhooks/webhooks.service';
+import { WebhooksService, githubPrState } from '../webhooks/webhooks.service';
 import { CHECK_NAME } from '../pr-feedback/check-run';
 
 const GITHUB_API = 'https://api.github.com';
@@ -333,6 +333,10 @@ export class GithubAppService {
         void this.webhooks.autoReviewPullRequest(auth, inst.user, owner, repo, pr.number, body.check_run.head_sha);
       }
       return { ok: true, status: prs.length ? 'reviewing again' : 'no pull request on this check' };
+    }
+    const prState = event === 'pull_request' ? githubPrState(body) : null;
+    if (prState) {
+      await this.webhooks.recordPullRequestState({ sourceType: 'github_pr', sourceName: `${owner}/${repo}#${body.pull_request.number}` }, prState);
     }
     if (event === 'pull_request' && body.action === 'closed') {
       void this.webhooks.harvestReactions(auth, inst.user.id, owner, repo, body.pull_request.number);

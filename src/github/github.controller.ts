@@ -23,6 +23,12 @@ export class GithubController {
     return this.githubService.status(user.id);
   }
 
+  /** Asks GitHub where recently reviewed pull requests now stand (merged, closed or open). */
+  @Post('pr-states/refresh')
+  refreshPrStates(@CurrentUser() user: RequestUser) {
+    return this.githubService.refreshPullRequestStates(user);
+  }
+
   @Post('connect')
   connect(@CurrentUser() user: RequestUser, @Body() dto: ConnectGithubDto) {
     return this.githubService.connect(user.id, dto.token);

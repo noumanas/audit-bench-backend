@@ -31,6 +31,23 @@ export class AnalyticsController {
     return this.analyticsService.trend(user, parseWindowDays(days, 30), repo || undefined);
   }
 
+  /** Findings across scans and PR reviews: ?scope=security for the Security page, all for Bugs caught. */
+  @Get('findings')
+  findings(
+    @CurrentUser() user: RequestUser,
+    @Query('days') days?: string,
+    @Query('repo') repo?: string,
+    @Query('scope') scope?: string,
+  ) {
+    return this.analyticsService.findings(user, parseWindowDays(days, 30), scope === 'all' ? 'all' : 'security', repo || undefined);
+  }
+
+  /** Pull request review analytics with the previous window for comparison (Analytics → PR reviews). */
+  @Get('pr-reviews')
+  prReviews(@CurrentUser() user: RequestUser, @Query('days') days?: string, @Query('repo') repo?: string) {
+    return this.analyticsService.prReviews(user, parseWindowDays(days, 30), repo || undefined);
+  }
+
   @Get('repos')
   repos(@CurrentUser() user: RequestUser) {
     return this.analyticsService.repos(user);

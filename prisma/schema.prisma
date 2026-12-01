@@ -444,6 +444,11 @@ model ScanJob {
   changedRanges             Json?
   prPublishedAt             DateTime?
   prPublishError            String?
+  // Pull/merge request reviews: where the PR stands now ('open', 'merged' or
+  // 'closed'), kept current from the host's merge/close/reopen events and
+  // refreshed from GitHub on demand. Null for other scans.
+  prState                   String?
+  prStateAt                 DateTime?
   // Findings left out of a PR review because they were already raised on the
   // pull request: { posted, open, dismissed } — see filterRepeatFindings.
   prRepeatStats             Json?

@@ -16,6 +16,7 @@ export interface LintFinding {
 export interface PythonFinding {
     line: number;
     ruleId: string;
+    title?: string;
     message: string;
     severity: 'warning' | 'error';
 }

@@ -255,6 +255,12 @@ let GithubService = GithubService_1 = class GithubService {
         if (!filesRes.ok)
             throw new common_1.BadRequestException(`GitHub rejected the request (${filesRes.status})`);
         const rawFiles = await filesRes.json();
+        const repoFilesPromise = opts.withRepoContext
+            ? this.repoFilesForContext(auth, owner, repo, headSha, pr.base.repo.size)
+            : Promise.resolve(undefined);
+        const ciPromise = opts.withSnapshot
+            ? (0, github_pr_snapshot_1.fetchCiChecks)(this.authHeaders(token), owner, repo, headSha)
+            : Promise.resolve(undefined);
         const limit = pLimit(PR_FILE_FETCH_CONCURRENCY);
         const fetched = await Promise.all(rawFiles
             .filter((f) => f.status !== 'removed' && f.patch)
@@ -272,11 +278,9 @@ let GithubService = GithubService_1 = class GithubService {
         })));
         const files = fetched.filter((f) => f !== null);
         const snapshot = opts.withSnapshot
-            ? (0, github_pr_snapshot_1.toPrSnapshot)(pr, owner, repo, pullNumber, await (0, github_pr_snapshot_1.fetchCiChecks)(this.authHeaders(token), owner, repo, headSha), files.length, rawFiles.length)
+            ? (0, github_pr_snapshot_1.toPrSnapshot)(pr, owner, repo, pullNumber, (await ciPromise), files.length, rawFiles.length)
             : undefined;
-        const repoFiles = opts.withRepoContext
-            ? await this.repoFilesForContext(auth, owner, repo, headSha, pr.base.repo.size)
-            : undefined;
+        const repoFiles = await repoFilesPromise;
         return { files, headSha, url: pr.html_url, headRef: pr.head.ref, baseRef: pr.base.ref, snapshot, repoFiles };
     }
     async repoFilesForContext(auth, owner, repo, sha, sizeKb) {
@@ -456,6 +460,17 @@ let GithubService = GithubService_1 = class GithubService {
         catch (err) {
         }
         return undefined;
+    }
+    async progress(userId, context, done, total) {
+        if (!context.checkRunId)
+            return;
+        const auth = context.installationId ? { installationId: context.installationId } : userId;
+        const token = await this.requireToken(auth);
+        await fetch(`${GITHUB_API}/repos/${(0, github_url_1.repoApiPath)(context.owner, context.repo)}/check-runs/${context.checkRunId}`, {
+            method: 'PATCH',
+            headers: { ...this.authHeaders(token), 'Content-Type': 'application/json' },
+            body: JSON.stringify((0, check_run_1.progressCheckRun)(done, total)),
+        });
     }
     async fail(userId, context, reason) {
         await this.stopReviewStatus(context.installationId ? { installationId: context.installationId } : userId, context.owner, context.repo, context.headSha, reason, context.checkRunId);

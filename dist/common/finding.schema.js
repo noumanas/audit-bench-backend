@@ -31,6 +31,8 @@ exports.findingSchema = zod_1.z.object({
     evidence: zod_1.z.string().nullable().optional(),
     failureScenario: zod_1.z.string().nullable().optional(),
     testEvidence: zod_1.z.string().nullable().optional(),
+    verification: zod_1.z.enum(['confirmed', 'uncertain']).optional(),
+    source: zod_1.z.enum(['ai', 'tool']).optional(),
 });
 exports.auditResultSchema = zod_1.z.object({
     verdict: zod_1.z.enum(['pass', 'needs_work', 'do_not_ship']),

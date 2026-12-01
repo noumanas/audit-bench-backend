@@ -51,6 +51,13 @@ const TALKS_ABOUT_TESTS = /\b(tests?|tested|specs?|covered|coverage)\b/i;
 const MAX_CONTEXT_FILES = 5;
 const MAX_CONTEXT_CHARS_PER_FILE = 2000;
 const GITHUB_AUTO_REVIEW_ACTIONS = new Set(['opened', 'reopened', 'synchronize']);
+
+/** GitHub pull_request actions that change where the PR stands (merged, closed, reopened). */
+export function githubPrState(body: any): 'open' | 'merged' | 'closed' | null {
+  if (body?.action === 'closed') return body.pull_request?.merged ? 'merged' : 'closed';
+  if (body?.action === 'reopened') return 'open';
+  return null;
+}
 const GITLAB_AUTO_REVIEW_ACTIONS = new Set(['open', 'reopen', 'update']);
 
 @Injectable()
@@ -424,6 +431,18 @@ export class WebhooksService {
     }
   }
 
+  /**
+   * Keeps "where the PR stands" current on its reviews (Code Review → Open /
+   * Closed). Never fails the webhook: a missed update only leaves a stale label.
+   */
+  async recordPullRequestState(target: Parameters<RepositoryService['markPullRequestState']>[0], state: 'open' | 'merged' | 'closed') {
+    try {
+      await this.repository.markPullRequestState(target, state);
+    } catch (err) {
+      this.logger.warn(`Couldn't record pull request state: ${(err as Error).message}`);
+    }
+  }
+
   /** This is what makes review "continuous" — no @-mention needed, fires on open/reopen/new commits. */
   private async handleGithubPullRequestEvent(rawBody: Buffer, body: any, signatureHeader: string | undefined) {
     const repoIdentifier: string = body?.repository?.full_name;
@@ -435,6 +454,10 @@ export class WebhooksService {
 
     if (!GithubService.verifyWebhookSignature(config.secret, rawBody, signatureHeader)) {
       throw new ForbiddenException('Invalid webhook signature');
+    }
+    const prState = githubPrState(body);
+    if (prState) {
+      await this.recordPullRequestState({ sourceType: 'github_pr', sourceName: `${repoIdentifier}#${body.pull_request.number}` }, prState);
     }
     if (body?.action === 'closed') {
       const [o, r] = repoIdentifier.split('/');
@@ -577,9 +600,14 @@ export class WebhooksService {
     if (!GitlabService.verifyWebhookToken(config.secret, tokenHeader)) {
       throw new ForbiddenException('Invalid webhook token');
     }
+    const attrs = body?.object_attributes || {};
+    const mrState = ({ merge: 'merged', close: 'closed', reopen: 'open' } as const)[attrs.action as 'merge' | 'close' | 'reopen'];
+    if (mrState && attrs.iid) {
+      await this.recordPullRequestState({ sourceType: 'gitlab_mr', projectId, mrIid: attrs.iid }, mrState);
+      if (mrState !== 'open') return { ok: true, status: `merge request ${mrState}` };
+    }
     if (!config.autoReview) return { ok: true, skipped: 'auto-review disabled for this project' };
 
-    const attrs = body?.object_attributes || {};
     if (!GITLAB_AUTO_REVIEW_ACTIONS.has(attrs.action)) {
       return { ok: true, skipped: `action "${attrs.action}" doesn't need a re-review` };
     }
@@ -644,6 +672,12 @@ export class WebhooksService {
     if (!config) return { ok: true, skipped: 'no webhook configured for this repo' };
     if (!BitbucketService.verifyWebhookSignature(config.secret, rawBody, signatureHeader)) {
       throw new ForbiddenException('Invalid webhook signature');
+    }
+    // Merged ("fulfilled") or declined ("rejected"): record it, nothing to review.
+    const closedAs = event === 'pullrequest:fulfilled' ? 'merged' : event === 'pullrequest:rejected' ? 'closed' : null;
+    if (closedAs && body?.pullrequest?.id) {
+      await this.recordPullRequestState({ sourceType: 'bitbucket_pr', sourceName: `${repoIdentifier}#${body.pullrequest.id}` }, closedAs);
+      return { ok: true, status: `pull request ${closedAs}` };
     }
     if (!config.autoReview) return { ok: true, skipped: 'auto-review disabled for this repo' };
     if (event !== 'pullrequest:created' && event !== 'pullrequest:updated') {
