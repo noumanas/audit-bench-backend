@@ -120,7 +120,8 @@ export class OrganizationService {
     const member = { select: { email: true, name: true } };
     const [events, scans, audits] = await Promise.all([
       this.prisma.activityLog.findMany({
-        where: { user: { organizationId: orgId } },
+        // By the team the event was stamped with when it happened, never the member's current team.
+        where: { organizationId: orgId },
         orderBy: { createdAt: 'desc' },
         take,
         select: { id: true, type: true, method: true, countryCode: true, createdAt: true, user: member },

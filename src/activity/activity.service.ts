@@ -53,10 +53,21 @@ export class ActivityService {
   }
 
   async log({ type, userId, email, method, ctx = EMPTY_CONTEXT, metadata }: LogInput): Promise<void> {
+    // Stamp the team the user is in now, so a team's audit log only ever shows what happened while they were in it.
+    let organizationId: string | null = null;
+    if (userId) {
+      try {
+        organizationId =
+          (await this.prisma.user.findUnique({ where: { id: userId }, select: { organizationId: true } }))?.organizationId ?? null;
+      } catch {
+        // Logging must never fail over this: the event is still recorded, just not on a team's log.
+      }
+    }
     await this.prisma.activityLog
       .create({
         data: {
           type,
+          organizationId,
           userId: userId ?? null,
           email: email ?? null,
           method: method ?? null,

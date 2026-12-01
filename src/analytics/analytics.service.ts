@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { Finding } from '../common/finding.schema';
 import { clampScore, scoreForCategories, extraSecurityDeduction, extraDebtDeduction } from './scoring';
 import { WorkspaceActor, workspaceWhere } from '../common/workspace-scope';
-import { FindingsReport, buildFindingsReport } from './findings-report';
+import { FindingsReport, buildFindingsReport, windowStart } from './findings-report';
 import { PrReviewReport, buildPrReviewReport } from './pr-review-report';
 import type {
   AnalyticsOverview,
@@ -204,7 +204,8 @@ export class AnalyticsService {
     scope: 'security' | 'all',
     repoFilter?: string,
   ): Promise<FindingsReport> {
-    const since = new Date(Date.now() - windowDays * 86_400_000);
+    const now = new Date();
+    const since = windowStart(now, windowDays);
     const scans = await this.prisma.scanJob.findMany({
       where: {
         ...workspaceWhere(actor),
@@ -227,12 +228,15 @@ export class AnalyticsService {
       orderBy: { createdAt: 'desc' },
       take: MAX_RESOURCES_PER_KIND,
     });
-    return buildFindingsReport(scans, { windowDays, scope });
+    return buildFindingsReport(scans, { windowDays, scope, now });
   }
 
   /** Pull request review analytics for the window, with the window before it for comparison (Analytics → PR reviews). */
   async prReviews(actor: WorkspaceActor, windowDays: number, repoFilter?: string): Promise<PrReviewReport> {
-    const since = new Date(Date.now() - 2 * windowDays * 86_400_000);
+    const now = new Date();
+    const start = windowStart(now, windowDays);
+    // The window before, of the same length, for the change figures.
+    const since = new Date(start.getTime() - windowDays * 86_400_000);
     const feedbackScope = actor.organizationId
       ? { organizationId: actor.organizationId }
       : { userId: actor.id, organizationId: null };
@@ -245,6 +249,8 @@ export class AnalyticsService {
           ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
         },
         select: {
+          sourceType: true,
+          pullRequestUrl: true,
           sourceName: true,
           createdAt: true,
           completedAt: true,
@@ -258,7 +264,7 @@ export class AnalyticsService {
       this.prisma.findingFeedback.findMany({
         where: {
           ...feedbackScope,
-          createdAt: { gte: new Date(Date.now() - windowDays * 86_400_000) },
+          createdAt: { gte: start },
           source: { in: ['outcome', 'reaction'] },
           ...(repoFilter ? { repo: { contains: repoFilter, mode: 'insensitive' } } : {}),
         },
@@ -266,7 +272,7 @@ export class AnalyticsService {
         take: 20_000,
       }),
     ]);
-    return buildPrReviewReport(scans, feedback, { windowDays });
+    return buildPrReviewReport(scans, feedback, { windowDays, now });
   }
 
   async repos(actor: WorkspaceActor): Promise<string[]> {

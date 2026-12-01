@@ -320,11 +320,27 @@ export class GithubAppService {
     if (!inst?.user || !inst.user.isActive)
       return { ok: true, skipped: 'installation not linked to an active account' };
     if (inst.suspended) return { ok: true, skipped: 'installation suspended' };
-    // Our own bot's comments and other bots' never trigger work.
-    if (body?.sender?.type === 'Bot') return { ok: true, skipped: 'comment from a bot' };
 
     const auth = { installationId };
     const [owner, repo] = String(body?.repository?.full_name ?? '/').split('/');
+
+    // Where a PR stands is recorded whoever merged or closed it: bots (auto-merge,
+    // Mergify) included. Only the installation owner's workspace is updated.
+    const prState = event === 'pull_request' ? githubPrState(body) : null;
+    if (prState) {
+      await this.webhooks.recordPullRequestState(
+        { sourceType: 'github_pr', sourceName: `${owner}/${repo}#${body.pull_request.number}` },
+        prState,
+        { id: inst.user.id, organizationId: inst.user.organizationId },
+      );
+    }
+    if (event === 'pull_request' && body.action === 'closed') {
+      void this.webhooks.harvestReactions(auth, inst.user.id, owner, repo, body.pull_request.number);
+      return { ok: true, status: 'collecting feedback' };
+    }
+
+    // Our own bot's comments and other bots' never trigger work.
+    if (body?.sender?.type === 'Bot') return { ok: true, skipped: 'comment from a bot' };
 
     // "Re-run" on the Audit Bench Ai check in GitHub: review that PR again.
     if (event === 'check_run' && body.action === 'rerequested' && body.check_run?.name === CHECK_NAME) {
@@ -333,14 +349,6 @@ export class GithubAppService {
         void this.webhooks.autoReviewPullRequest(auth, inst.user, owner, repo, pr.number, body.check_run.head_sha);
       }
       return { ok: true, status: prs.length ? 'reviewing again' : 'no pull request on this check' };
-    }
-    const prState = event === 'pull_request' ? githubPrState(body) : null;
-    if (prState) {
-      await this.webhooks.recordPullRequestState({ sourceType: 'github_pr', sourceName: `${owner}/${repo}#${body.pull_request.number}` }, prState);
-    }
-    if (event === 'pull_request' && body.action === 'closed') {
-      void this.webhooks.harvestReactions(auth, inst.user.id, owner, repo, body.pull_request.number);
-      return { ok: true, status: 'collecting feedback' };
     }
     if (event === 'pull_request') {
       if (!inst.autoReview) return { ok: true, skipped: 'auto-review off' };

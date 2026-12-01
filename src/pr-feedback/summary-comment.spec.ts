@@ -1,4 +1,4 @@
-import { buildSummaryBody } from './summary-comment';
+import { buildSummaryBody, confidenceScore } from './summary-comment';
 import { deterministicChecks } from './pr-insights';
 import { PrSnapshot } from '../common/merge-readiness';
 
@@ -183,5 +183,35 @@ describe('buildSummaryBody', () => {
     expect(body).toContain('_Worth a look:_\n- CI still running.');
     expect(body).not.toContain('Prompt to fix');
     expect(body).not.toContain('Pre-merge checks');
+  });
+});
+
+describe('confidence score and findings by priority', () => {
+  const f = (severity: string, title: string, line = 3) => ({ path: 'src/a.ts', line, severity, title, description: 'd', suggestedFix: 's', category: 'Security' });
+  const base = { verdict: 'needs_work' as const, summary: 's', findings: [] as ReturnType<typeof f>[] };
+
+  it('scores from 5 (nothing to change) down to 1 (several critical findings)', () => {
+    expect(confidenceScore({ ...base, verdict: 'pass' })).toMatchObject({ score: 5 });
+    expect(confidenceScore({ ...base, findings: [f('low', 'Nit')] })).toMatchObject({ score: 4 });
+    expect(confidenceScore({ ...base, findings: [f('high', 'Leak')] })).toMatchObject({ score: 3, advice: 'Fix the high-priority finding before merging.' });
+    expect(confidenceScore({ ...base, verdict: 'do_not_ship', findings: [f('critical', 'Anyone can edit any invoice'), f('low', 'Nit')] })).toEqual({
+      score: 2,
+      advice: 'Do not merge until "Anyone can edit any invoice" is fixed.',
+    });
+    expect(confidenceScore({ ...base, findings: [f('critical', 'A'), f('critical', 'B')] })).toMatchObject({ score: 1 });
+  });
+
+  it('puts the score, the advice and the findings by priority at the top of the summary', () => {
+    const body = buildSummaryBody({ ...base, findings: [f('medium', 'Charts miss the first day', 102), f('high', 'Personal history follows team membership', 122)] }, { posted: 2 });
+    expect(body).toContain('**Confidence score: 3/5** 🟢🟢🟢⚪⚪');
+    expect(body).toContain('**Fix the high-priority finding before merging.**');
+    const p1 = body.indexOf('🟠 **P1** 🛡️ Personal history follows team membership · `src/a.ts:122`');
+    const p2 = body.indexOf('🟡 **P2** 🛡️ Charts miss the first day · `src/a.ts:102`');
+    expect(p1).toBeGreaterThan(-1);
+    expect(p2).toBeGreaterThan(p1);
+  });
+
+  it('gives no score to a free review made with local checks only', () => {
+    expect(buildSummaryBody({ ...base, local: true }, { posted: 0 })).not.toContain('Confidence score');
   });
 });

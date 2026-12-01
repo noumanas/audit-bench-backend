@@ -1,8 +1,11 @@
 import type { Finding } from '../common/finding.schema';
-import { repoOf } from './findings-report';
+import { repoOf, windowStart } from './findings-report';
 
 /** The scan fields the pull request report reads (PR and MR reviews only). */
 export interface PrReportScan {
+  sourceType: string;
+  /** The PR's page on the host: its identity, since display names differ between manual and automatic reviews. */
+  pullRequestUrl: string | null;
   sourceName: string;
   createdAt: Date;
   completedAt: Date | null;
@@ -53,7 +56,8 @@ export interface PrReviewReport {
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
-const prKey = (s: PrReportScan) => s.sourceName.trim().toLowerCase();
+/** One pull request, whichever way it was reviewed: the host plus its URL (the display name only as a fallback). */
+const prKey = (s: PrReportScan) => `${s.sourceType}:${(s.pullRequestUrl || s.sourceName).trim().toLowerCase()}`;
 
 function findingsOf(s: PrReportScan): Finding[] {
   return s.files.flatMap((f) => (Array.isArray(f.findings) ? (f.findings as Finding[]) : [])).filter((f) => f && SEVERITIES.includes(f.severity as Sev));
@@ -94,13 +98,13 @@ export function buildPrReviewReport(
   opts: { windowDays: number; now?: Date },
 ): PrReviewReport {
   const now = opts.now ?? new Date();
-  const start = new Date(now.getTime() - opts.windowDays * 86_400_000);
+  const start = windowStart(now, opts.windowDays);
   const prevStart = new Date(start.getTime() - opts.windowDays * 86_400_000);
   const current = scans.filter((s) => s.createdAt >= start);
   const previous = scans.filter((s) => s.createdAt >= prevStart && s.createdAt < start);
 
   const days: string[] = [];
-  for (let i = opts.windowDays - 1; i >= 0; i--) days.push(day(new Date(now.getTime() - i * 86_400_000)));
+  for (let i = 0; i < opts.windowDays; i++) days.push(day(new Date(start.getTime() + i * 86_400_000)));
   const buckets = new Map(days.map((d) => [d, { scans: [] as PrReportScan[] }]));
   for (const s of current) buckets.get(day(s.createdAt))?.scans.push(s);
 

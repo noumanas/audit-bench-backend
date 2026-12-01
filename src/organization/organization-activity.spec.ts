@@ -29,12 +29,41 @@ describe('OrganizationService.activity', () => {
       ['pr_review', 'acme/api #12', 'completed'],
       ['login', null, 'github · PK'],
     ]);
-    expect(prisma.activityLog.findMany.mock.calls[0][0].where).toEqual({ user: { organizationId: 'org1' } });
+    // Filtered by the team stamped on each event, not the member's current team.
+    expect(prisma.activityLog.findMany.mock.calls[0][0].where).toEqual({ organizationId: 'org1' });
     expect(prisma.activityLog.findMany.mock.calls[0][0].select).not.toHaveProperty('ip');
   });
 
   it('is only for owners and admins of a team', async () => {
     await expect(setup('member').service.activity('u1')).rejects.toThrow(ForbiddenException);
     await expect(setup('owner', null).service.activity('u1')).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe('ActivityService.log stamps the team at the time', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ActivityService } = require('../activity/activity.service') as typeof import('../activity/activity.service');
+  const setup = (user: unknown) => {
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue(user) },
+      activityLog: { create: jest.fn().mockResolvedValue(undefined) },
+    };
+    return { prisma, service: new ActivityService(prisma as never, { get: () => undefined } as never, {} as never) };
+  };
+
+  it('records the team the member is in when the event happens', async () => {
+    const { prisma, service } = setup({ organizationId: 'org1' });
+    await service.log({ type: 'login', userId: 'u1' } as never);
+    expect(prisma.activityLog.create.mock.calls[0][0].data).toMatchObject({ organizationId: 'org1', userId: 'u1' });
+  });
+
+  it('records no team for a personal account or a failed sign-in', async () => {
+    const personal = setup({ organizationId: null });
+    await personal.service.log({ type: 'login', userId: 'u1' } as never);
+    expect(personal.prisma.activityLog.create.mock.calls[0][0].data.organizationId).toBeNull();
+    const failed = setup(null);
+    await failed.service.log({ type: 'login_failed', email: 'x@y.z' } as never);
+    expect(failed.prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(failed.prisma.activityLog.create.mock.calls[0][0].data.organizationId).toBeNull();
   });
 });

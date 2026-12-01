@@ -435,9 +435,14 @@ export class WebhooksService {
    * Keeps "where the PR stands" current on its reviews (Code Review → Open /
    * Closed). Never fails the webhook: a missed update only leaves a stale label.
    */
-  async recordPullRequestState(target: Parameters<RepositoryService['markPullRequestState']>[0], state: 'open' | 'merged' | 'closed') {
+  async recordPullRequestState(
+    target: Parameters<RepositoryService['markPullRequestState']>[0],
+    state: 'open' | 'merged' | 'closed',
+    /** The workspace that owns the webhook or App installation the event came through: only its reviews change. */
+    owner: { id: string; organizationId: string | null },
+  ) {
     try {
-      await this.repository.markPullRequestState(target, state);
+      await this.repository.markPullRequestState(target, state, owner);
     } catch (err) {
       this.logger.warn(`Couldn't record pull request state: ${(err as Error).message}`);
     }
@@ -457,7 +462,10 @@ export class WebhooksService {
     }
     const prState = githubPrState(body);
     if (prState) {
-      await this.recordPullRequestState({ sourceType: 'github_pr', sourceName: `${repoIdentifier}#${body.pull_request.number}` }, prState);
+      await this.recordPullRequestState({ sourceType: 'github_pr', sourceName: `${repoIdentifier}#${body.pull_request.number}` }, prState, {
+        id: config.userId,
+        organizationId: config.user.organizationId,
+      });
     }
     if (body?.action === 'closed') {
       const [o, r] = repoIdentifier.split('/');
@@ -603,7 +611,10 @@ export class WebhooksService {
     const attrs = body?.object_attributes || {};
     const mrState = ({ merge: 'merged', close: 'closed', reopen: 'open' } as const)[attrs.action as 'merge' | 'close' | 'reopen'];
     if (mrState && attrs.iid) {
-      await this.recordPullRequestState({ sourceType: 'gitlab_mr', projectId, mrIid: attrs.iid }, mrState);
+      await this.recordPullRequestState({ sourceType: 'gitlab_mr', projectId, mrIid: attrs.iid }, mrState, {
+        id: config.userId,
+        organizationId: config.user.organizationId,
+      });
       if (mrState !== 'open') return { ok: true, status: `merge request ${mrState}` };
     }
     if (!config.autoReview) return { ok: true, skipped: 'auto-review disabled for this project' };
@@ -676,7 +687,10 @@ export class WebhooksService {
     // Merged ("fulfilled") or declined ("rejected"): record it, nothing to review.
     const closedAs = event === 'pullrequest:fulfilled' ? 'merged' : event === 'pullrequest:rejected' ? 'closed' : null;
     if (closedAs && body?.pullrequest?.id) {
-      await this.recordPullRequestState({ sourceType: 'bitbucket_pr', sourceName: `${repoIdentifier}#${body.pullrequest.id}` }, closedAs);
+      await this.recordPullRequestState({ sourceType: 'bitbucket_pr', sourceName: `${repoIdentifier}#${body.pullrequest.id}` }, closedAs, {
+        id: config.userId,
+        organizationId: config.user.organizationId,
+      });
       return { ok: true, status: `pull request ${closedAs}` };
     }
     if (!config.autoReview) return { ok: true, skipped: 'auto-review disabled for this repo' };

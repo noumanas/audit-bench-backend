@@ -59,6 +59,16 @@ export interface FindingsReport {
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
+/**
+ * Where a window of `days` starts: midnight UTC on its first day. The query,
+ * the totals and the daily chart all use this, so nothing is counted that
+ * the chart doesn't show (and the first day is a whole day).
+ */
+export function windowStart(now: Date, days: number): Date {
+  const first = new Date(now.getTime() - (days - 1) * 86_400_000);
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate()));
+}
+
 /** "acme/api #12" → "acme/api": the repository a scan's source name belongs to. */
 export function repoOf(sourceName: string): string {
   return sourceName.replace(/\s*[#!]\d+$/, '').trim() || sourceName;
@@ -85,8 +95,9 @@ export function buildFindingsReport(
   opts: { windowDays: number; scope: 'security' | 'all'; now?: Date },
 ): FindingsReport {
   const now = opts.now ?? new Date();
+  const start = windowStart(now, opts.windowDays);
   const days: string[] = [];
-  for (let i = opts.windowDays - 1; i >= 0; i--) days.push(day(new Date(now.getTime() - i * 86_400_000)));
+  for (let i = 0; i < opts.windowDays; i++) days.push(day(new Date(start.getTime() + i * 86_400_000)));
   const byDay = new Map(days.map((d) => [d, { date: d, critical: 0, high: 0, medium: 0, low: 0 }]));
 
   const open = Object.fromEntries(SEVERITIES.map((s) => [s, { findings: 0, reviews: new Set<string>() }])) as Record<
@@ -98,7 +109,7 @@ export function buildFindingsReport(
   const findings: ReportFinding[] = [];
   const incomplete: FindingsReport['incomplete'] = [];
 
-  for (const scan of scans) {
+  for (const scan of scans.filter((s) => s.createdAt >= start)) {
     const reason = incompleteReason(scan);
     if (reason) {
       incomplete.push({

@@ -766,8 +766,14 @@ export class RepositoryService {
       | { sourceType: 'github_pr' | 'bitbucket_pr'; sourceName: string }
       | { sourceType: 'gitlab_mr'; projectId: number | string; mrIid: number },
     state: 'open' | 'merged' | 'closed',
+    /**
+     * The workspace that owns the webhook or installation the event came
+     * through. Only its reviews are updated: a webhook config is first-come,
+     * so an event through someone else's must never relabel other tenants' reviews.
+     */
+    owner: WorkspaceActor,
   ): Promise<number> {
-    const where: Prisma.ScanJobWhereInput =
+    const match: Prisma.ScanJobWhereInput =
       target.sourceType === 'gitlab_mr'
         ? {
             sourceType: 'gitlab_mr',
@@ -777,6 +783,7 @@ export class RepositoryService {
             ],
           }
         : { sourceType: target.sourceType, sourceName: { equals: target.sourceName, mode: 'insensitive' } };
+    const where: Prisma.ScanJobWhereInput = { AND: [match, workspaceWhere(owner)] };
     const { count } = await this.prisma.scanJob.updateMany({ where, data: { prState: state, prStateAt: new Date() } });
     return count;
   }

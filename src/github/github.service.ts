@@ -169,8 +169,10 @@ export class GithubService implements OnModuleInit, PrPublisher {
    * Asks GitHub where recently reviewed pull requests still marked open now
    * stand, for reviews from before merge/close events were recorded or from
    * repositories without a webhook. Uses each review's own access (token or
-   * App installation); a PR it can't reach is left as it was. At most once a
-   * minute per person, and the 30 newest open PRs.
+   * App installation); a PR it can't reach keeps its last known state. At
+   * most once a minute per person, and 30 PRs per run: the ones checked least
+   * recently first, so repeated refreshes work through older PRs too instead
+   * of re-checking the same newest 30.
    */
   async refreshPullRequestStates(actor: WorkspaceActor): Promise<{ checked: number; updated: number; skipped?: string }> {
     const last = this.prStateRefreshedAt.get(actor.id) ?? 0;
@@ -185,7 +187,8 @@ export class GithubService implements OnModuleInit, PrPublisher {
         createdAt: { gte: new Date(Date.now() - 120 * 86_400_000) },
       },
       select: { sourceName: true, prContext: true, userId: true },
-      orderBy: { createdAt: 'desc' },
+      // Never checked first, then the longest since a check: a rotation, not the same newest PRs every time.
+      orderBy: [{ prStateAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
       take: 500,
     });
     const seen = new Set<string>();
@@ -207,20 +210,27 @@ export class GithubService implements OnModuleInit, PrPublisher {
           const repo = ctx?.repo ?? m?.[2];
           const number = ctx?.pullNumber ?? (m ? Number(m[3]) : undefined);
           if (!owner || !repo || !number) return;
+          // This workspace's reviews of this PR only.
+          const where = {
+            AND: [{ sourceType: 'github_pr' as const, sourceName: { equals: s.sourceName, mode: 'insensitive' as const } }, workspaceWhere(actor)],
+          };
+          let state: 'open' | 'merged' | 'closed' | null = null;
           try {
             const token = await this.requireToken(await this.authFor(s.userId, owner));
             const res = await fetch(`${GITHUB_API}/repos/${repoApiPath(owner, repo)}/pulls/${number}`, { headers: this.authHeaders(token) });
-            if (!res.ok) return;
-            const pr = (await res.json()) as GithubPull;
-            const state = pr.merged ? 'merged' : pr.state === 'closed' ? 'closed' : 'open';
-            const { count } = await this.prisma.scanJob.updateMany({
-              where: { sourceType: 'github_pr', sourceName: { equals: s.sourceName, mode: 'insensitive' } },
-              data: { prState: state, prStateAt: new Date() },
-            });
-            if (state !== 'open') updated += count > 0 ? 1 : 0;
+            if (res.ok) {
+              const pr = (await res.json()) as GithubPull;
+              state = pr.merged ? 'merged' : pr.state === 'closed' ? 'closed' : 'open';
+            }
           } catch {
             // No access any more (token revoked, App uninstalled): keep the last known state.
           }
+          // Stamped as checked either way, so a PR that can't be reached moves to the back of the rotation.
+          const { count } = await this.prisma.scanJob.updateMany({
+            where,
+            data: state ? { prState: state, prStateAt: new Date() } : { prStateAt: new Date() },
+          });
+          if (state && state !== 'open' && count > 0) updated++;
         }),
       ),
     );

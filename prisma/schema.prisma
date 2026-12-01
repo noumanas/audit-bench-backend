@@ -869,11 +869,18 @@ model ActivityLog {
   userAgent   String?
   // Event-specific extras: plan name, reviewing admin, signup attribution.
   metadata    Json?
+  // The team the user belonged to when this happened, stamped at write time.
+  // A team's audit log filters on this, so joining a team never exposes a
+  // member's earlier personal (or other-team) history, and leaving keeps
+  // their history in the old team's log. Null: no team at the time, or an
+  // event from before this was recorded.
+  organizationId String?
   createdAt   DateTime     @default(now())
 
   @@index([createdAt])
   @@index([userId, createdAt])
   @@index([type, createdAt])
+  @@index([organizationId, createdAt])
 }
 
 // How strict reviews are, for one team (organizationId) or one personal

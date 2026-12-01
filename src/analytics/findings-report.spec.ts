@@ -98,6 +98,16 @@ describe('buildFindingsReport', () => {
   });
 });
 
+describe('the window boundary', () => {
+  it('counts and charts a finding from the first day of the window, and nothing before it', () => {
+    const first = scan({ id: 'first', createdAt: new Date('2026-11-25T01:00:00Z'), files: [{ id: 'f', path: 'a.ts', findings: [f({})], findingStatuses: null }] });
+    const before = scan({ id: 'before', createdAt: new Date('2026-11-24T23:00:00Z'), files: [{ id: 'g', path: 'b.ts', findings: [f({})], findingStatuses: null }] });
+    const r = buildFindingsReport([first, before], { windowDays: 7, scope: 'security', now });
+    expect(r.byDay[0]).toMatchObject({ date: '2026-11-25', high: 1 });
+    expect(r.totalFindings).toBe(1);
+  });
+});
+
 describe('repoOf', () => {
   it('drops the pull or merge request number', () => {
     expect(repoOf('acme/api #12')).toBe('acme/api');
