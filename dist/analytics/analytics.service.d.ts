@@ -8,6 +8,8 @@ export declare class AnalyticsService {
     constructor(prisma: PrismaService);
     private loadResourceScores;
     private usageTotals;
+    private readAll;
+    private static page;
     findings(actor: WorkspaceActor, windowDays: number, scope: 'security' | 'all', repoFilter?: string): Promise<FindingsReport>;
     prReviews(actor: WorkspaceActor, windowDays: number, repoFilter?: string): Promise<PrReviewReport>;
     repos(actor: WorkspaceActor): Promise<string[]>;

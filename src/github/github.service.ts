@@ -178,12 +178,14 @@ export class GithubService implements OnModuleInit, PrPublisher {
     const last = this.prStateRefreshedAt.get(actor.id) ?? 0;
     if (Date.now() - last < PR_STATE_REFRESH_COOLDOWN_MS) return { checked: 0, updated: 0, skipped: 'refreshed recently' };
     this.prStateRefreshedAt.set(actor.id, Date.now());
+    const startedAt = new Date();
 
     const scans = await this.prisma.scanJob.findMany({
       where: {
-        ...workspaceWhere(actor),
+        // Under AND: the team filter is itself an OR, so a sibling OR key would replace it
+        // and load (and spend the GitHub access of) reviews from every workspace.
+        AND: [workspaceWhere(actor), { OR: [{ prState: 'open' }, { prState: null }] }],
         sourceType: 'github_pr',
-        OR: [{ prState: 'open' }, { prState: null }],
         createdAt: { gte: new Date(Date.now() - 120 * 86_400_000) },
       },
       select: { sourceName: true, prContext: true, userId: true },
@@ -210,9 +212,14 @@ export class GithubService implements OnModuleInit, PrPublisher {
           const repo = ctx?.repo ?? m?.[2];
           const number = ctx?.pullNumber ?? (m ? Number(m[3]) : undefined);
           if (!owner || !repo || !number) return;
-          // This workspace's reviews of this PR only.
+          // This workspace's reviews of this PR only, and only if nothing newer (a reopen
+          // or merge webhook) reached them after this refresh began: never overwrite it.
           const where = {
-            AND: [{ sourceType: 'github_pr' as const, sourceName: { equals: s.sourceName, mode: 'insensitive' as const } }, workspaceWhere(actor)],
+            AND: [
+              { sourceType: 'github_pr' as const, sourceName: { equals: s.sourceName, mode: 'insensitive' as const } },
+              workspaceWhere(actor),
+              { OR: [{ prStateAt: null }, { prStateAt: { lt: startedAt } }] },
+            ],
           };
           let state: 'open' | 'merged' | 'closed' | null = null;
           try {

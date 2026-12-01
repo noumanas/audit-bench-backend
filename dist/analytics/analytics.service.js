@@ -8,6 +8,7 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
+var AnalyticsService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AnalyticsService = void 0;
 const common_1 = require("@nestjs/common");
@@ -27,7 +28,9 @@ function startOfDayUtc(d) {
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString().slice(0, 10);
 }
 const MAX_RESOURCES_PER_KIND = 1000;
-let AnalyticsService = class AnalyticsService {
+const REPORT_BATCH = 1000;
+const MAX_REPORT_ROWS = 50_000;
+let AnalyticsService = AnalyticsService_1 = class AnalyticsService {
     prisma;
     constructor(prisma) {
         this.prisma = prisma;
@@ -143,9 +146,26 @@ let AnalyticsService = class AnalyticsService {
             cacheSavingsPct: totalRuns ? (0, scoring_1.clampScore)(((cachedHits + localOnlySkips) / totalRuns) * 100) : 0,
         };
     }
+    async readAll(page) {
+        const rows = [];
+        let cursor;
+        for (;;) {
+            const batch = await page(cursor);
+            rows.push(...batch);
+            if (batch.length < REPORT_BATCH)
+                return { rows, truncated: false };
+            if (rows.length >= MAX_REPORT_ROWS)
+                return { rows, truncated: true };
+            cursor = batch[batch.length - 1].id;
+        }
+    }
+    static page(cursor) {
+        return { orderBy: { id: 'asc' }, take: REPORT_BATCH, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) };
+    }
     async findings(actor, windowDays, scope, repoFilter) {
-        const since = new Date(Date.now() - windowDays * 86_400_000);
-        const scans = await this.prisma.scanJob.findMany({
+        const now = new Date();
+        const since = (0, findings_report_1.windowStart)(now, windowDays);
+        const { rows: scans, truncated } = await this.readAll((cursor) => this.prisma.scanJob.findMany({
             where: {
                 ...(0, workspace_scope_1.workspaceWhere)(actor),
                 createdAt: { gte: since },
@@ -164,18 +184,19 @@ let AnalyticsService = class AnalyticsService {
                 createdAt: true,
                 files: { select: { id: true, path: true, findings: true, findingStatuses: true } },
             },
-            orderBy: { createdAt: 'desc' },
-            take: MAX_RESOURCES_PER_KIND,
-        });
-        return (0, findings_report_1.buildFindingsReport)(scans, { windowDays, scope });
+            ...AnalyticsService_1.page(cursor),
+        }));
+        return { ...(0, findings_report_1.buildFindingsReport)(scans, { windowDays, scope, now }), ...(truncated ? { truncated } : {}) };
     }
     async prReviews(actor, windowDays, repoFilter) {
-        const since = new Date(Date.now() - 2 * windowDays * 86_400_000);
+        const now = new Date();
+        const start = (0, findings_report_1.windowStart)(now, windowDays);
+        const since = new Date(start.getTime() - windowDays * 86_400_000);
         const feedbackScope = actor.organizationId
             ? { organizationId: actor.organizationId }
             : { userId: actor.id, organizationId: null };
         const [scans, feedback] = await Promise.all([
-            this.prisma.scanJob.findMany({
+            this.readAll((cursor) => this.prisma.scanJob.findMany({
                 where: {
                     ...(0, workspace_scope_1.workspaceWhere)(actor),
                     createdAt: { gte: since },
@@ -183,6 +204,9 @@ let AnalyticsService = class AnalyticsService {
                     ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
                 },
                 select: {
+                    id: true,
+                    sourceType: true,
+                    pullRequestUrl: true,
                     sourceName: true,
                     createdAt: true,
                     completedAt: true,
@@ -190,21 +214,21 @@ let AnalyticsService = class AnalyticsService {
                     verdict: true,
                     files: { select: { findings: true } },
                 },
-                orderBy: { createdAt: 'desc' },
-                take: MAX_RESOURCES_PER_KIND,
-            }),
-            this.prisma.findingFeedback.findMany({
+                ...AnalyticsService_1.page(cursor),
+            })),
+            this.readAll((cursor) => this.prisma.findingFeedback.findMany({
                 where: {
                     ...feedbackScope,
-                    createdAt: { gte: new Date(Date.now() - windowDays * 86_400_000) },
+                    createdAt: { gte: start },
                     source: { in: ['outcome', 'reaction'] },
                     ...(repoFilter ? { repo: { contains: repoFilter, mode: 'insensitive' } } : {}),
                 },
-                select: { repo: true, signal: true, source: true, createdAt: true },
-                take: 20_000,
-            }),
+                select: { id: true, repo: true, signal: true, source: true, createdAt: true },
+                ...AnalyticsService_1.page(cursor),
+            })),
         ]);
-        return (0, pr_review_report_1.buildPrReviewReport)(scans, feedback, { windowDays });
+        const truncated = scans.truncated || feedback.truncated;
+        return { ...(0, pr_review_report_1.buildPrReviewReport)(scans.rows, feedback.rows, { windowDays, now }), ...(truncated ? { truncated } : {}) };
     }
     async repos(actor) {
         const rows = await this.prisma.scanJob.findMany({
@@ -340,7 +364,7 @@ let AnalyticsService = class AnalyticsService {
     }
 };
 exports.AnalyticsService = AnalyticsService;
-exports.AnalyticsService = AnalyticsService = __decorate([
+exports.AnalyticsService = AnalyticsService = AnalyticsService_1 = __decorate([
     (0, common_1.Injectable)(),
     __metadata("design:paramtypes", [prisma_service_1.PrismaService])
 ], AnalyticsService);

@@ -56,12 +56,13 @@ let GitlabController = class GitlabController {
         return this.repositoryService.createScanJobFromBuffer(user, zipBuffer, dto.projectPath || `project ${dto.projectId}`, dto.provider, 'gitlab_repo', { kind: 'gitlab', projectId: dto.projectId, ref, defaultBranch }, contributorStats);
     }
     async reviewMr(user, dto) {
-        const { files, url, headSha, diffRefs, sourceBranch, targetBranch } = await this.gitlabService.fetchMrFiles(user.id, dto.projectId, dto.mrIid);
+        const { files, url, headSha, diffRefs, sourceBranch, targetBranch, state } = await this.gitlabService.fetchMrFiles(user.id, dto.projectId, dto.mrIid);
         return this.repositoryService.createDiffReview(user, files, {
             sourceName: `${dto.projectPath || `project ${dto.projectId}`} !${dto.mrIid}`,
             sourceType: 'gitlab_mr',
             pullRequestUrl: url,
             provider: dto.provider,
+            prState: state,
             prContext: { kind: 'gitlab', projectId: dto.projectId, mrIid: dto.mrIid, headSha, diffRefs, sourceBranch, targetBranch },
         });
     }

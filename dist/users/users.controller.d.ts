@@ -13,9 +13,10 @@ export declare class UsersController {
     private readonly activity;
     constructor(usersService: UsersService, quotaService: QuotaService, activity: ActivityService);
     getProfile(user: RequestUser): Promise<{
+        name: string | null;
         plan: {
-            id: string;
             name: string;
+            id: string;
             createdAt: Date;
             slug: string;
             priceMonthlyCents: number;
@@ -29,23 +30,22 @@ export declare class UsersController {
             dueDiligence: boolean;
         };
         organization: {
-            id: string;
             name: string;
+            id: string;
             slug: string;
         } | null;
         id: string;
+        createdAt: Date;
         email: string;
         badgeToken: string | null;
-        name: string | null;
         role: import(".prisma/client").$Enums.Role;
         githubUsername: string | null;
-        createdAt: Date;
         orgRole: import(".prisma/client").$Enums.OrgRole | null;
     }>;
     getUsage(user: RequestUser): Promise<{
         plan: {
-            id: string;
             name: string;
+            id: string;
             createdAt: Date;
             slug: string;
             priceMonthlyCents: number;
@@ -75,9 +75,10 @@ export declare class UsersController {
     changePlan(user: RequestUser, dto: ChangePlanDto, req: Request): Promise<{
         applied: true;
         user: {
+            name: string | null;
             plan: {
-                id: string;
                 name: string;
+                id: string;
                 createdAt: Date;
                 slug: string;
                 priceMonthlyCents: number;
@@ -91,17 +92,16 @@ export declare class UsersController {
                 dueDiligence: boolean;
             };
             organization: {
-                id: string;
                 name: string;
+                id: string;
                 slug: string;
             } | null;
             id: string;
+            createdAt: Date;
             email: string;
             badgeToken: string | null;
-            name: string | null;
             role: import(".prisma/client").$Enums.Role;
             githubUsername: string | null;
-            createdAt: Date;
             orgRole: import(".prisma/client").$Enums.OrgRole | null;
         };
         request?: undefined;
@@ -109,12 +109,12 @@ export declare class UsersController {
         applied: false;
         request: {
             organization: {
-                id: string;
                 name: string;
+                id: string;
             } | null;
             requestedPlan: {
-                id: string;
                 name: string;
+                id: string;
                 createdAt: Date;
                 slug: string;
                 priceMonthlyCents: number;
@@ -128,31 +128,31 @@ export declare class UsersController {
                 dueDiligence: boolean;
             };
             reviewedBy: {
+                name: string | null;
                 id: string;
                 email: string;
-                name: string | null;
             } | null;
         } & {
-            id: string;
-            createdAt: Date;
-            organizationId: string | null;
-            userId: string;
             status: import(".prisma/client").$Enums.PlanRequestStatus;
+            id: string;
+            userId: string;
+            organizationId: string | null;
+            createdAt: Date;
+            requestedPlanId: string;
             reviewedById: string | null;
             note: string | null;
             reviewedAt: Date | null;
-            requestedPlanId: string;
         };
         user?: undefined;
     }>;
     listMyPlanRequests(user: RequestUser): Promise<({
         organization: {
-            id: string;
             name: string;
+            id: string;
         } | null;
         requestedPlan: {
-            id: string;
             name: string;
+            id: string;
             createdAt: Date;
             slug: string;
             priceMonthlyCents: number;
@@ -166,20 +166,20 @@ export declare class UsersController {
             dueDiligence: boolean;
         };
         reviewedBy: {
+            name: string | null;
             id: string;
             email: string;
-            name: string | null;
         } | null;
     } & {
-        id: string;
-        createdAt: Date;
-        organizationId: string | null;
-        userId: string;
         status: import(".prisma/client").$Enums.PlanRequestStatus;
+        id: string;
+        userId: string;
+        organizationId: string | null;
+        createdAt: Date;
+        requestedPlanId: string;
         reviewedById: string | null;
         note: string | null;
         reviewedAt: Date | null;
-        requestedPlanId: string;
     })[]>;
     getBadgeToken(user: RequestUser): Promise<{
         badgeToken: string;

@@ -640,11 +640,13 @@ export class WebhooksService {
         diffRefs,
         sourceBranch,
         targetBranch,
+        state,
       } = await this.gitlab.fetchMrFiles(config.userId, projectId, mrIid);
       await this.repository.createDiffReview({ id: config.userId, organizationId: config.user.organizationId }, files, {
         sourceName: `project ${projectId} !${mrIid}`,
         sourceType: 'gitlab_mr',
         pullRequestUrl: url,
+        prState: state,
         prContext: { kind: 'gitlab', projectId, mrIid, headSha: fetchedSha, diffRefs, sourceBranch, targetBranch },
       });
     } catch (err) {
@@ -714,6 +716,7 @@ export class WebhooksService {
             sourceName,
             sourceType: 'bitbucket_pr',
             pullRequestUrl: details.url,
+            prState: details.state,
             prContext: {
               kind: 'bitbucket',
               workspace,

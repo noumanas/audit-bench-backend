@@ -14,6 +14,7 @@ export const REVIEW_TOOLS = [
   'second-check',
   'repo-context',
   'dependencies',
+  'diagram',
 ] as const;
 export type ReviewTool = (typeof REVIEW_TOOLS)[number];
 

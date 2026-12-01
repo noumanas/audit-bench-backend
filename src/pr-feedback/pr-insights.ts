@@ -35,8 +35,32 @@ export const prInsightsSchema = z.object({
     explanation: z.string().min(1),
   }),
   checks: z.array(aiCheckSchema).max(4),
+  /** A Mermaid flowchart of how the change works, when the diagram is on. Validated by safeMermaid before use. */
+  diagram: z.string().nullable().optional().catch(null),
 });
 export type PrInsights = z.infer<typeof prInsightsSchema>;
+
+const MAX_DIAGRAM_CHARS = 4000;
+const MAX_DIAGRAM_LINES = 60;
+
+/**
+ * The AI's diagram, if it's safe and plain enough to post: a Mermaid
+ * flowchart only, without click handlers, links, HTML or %%{init}%% config
+ * (the parts of Mermaid that can run or load things), and small enough to
+ * read. Anything else is dropped rather than posted.
+ */
+export function safeMermaid(source: string | null | undefined): string | null {
+  if (!source) return null;
+  const text = source
+    .trim()
+    .replace(/^```(?:mermaid)?\s*/i, '')
+    .replace(/```\s*$/, '')
+    .trim();
+  if (!/^(flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/.test(text)) return null;
+  if (text.length > MAX_DIAGRAM_CHARS || text.split('\n').length > MAX_DIAGRAM_LINES) return null;
+  if (/```|%%\{|\bclick\b|\bhref\b|javascript:|<\s*\/?\s*[a-z]/i.test(text)) return null;
+  return text;
+}
 
 /** Wording checks are advisory: never let a title or description block the merge, whatever the AI said. */
 export function softenWordingChecks(insights: PrInsights): PrInsights {
@@ -61,6 +85,8 @@ export function buildInsightsPrompt(opts: {
   snapshot: PrSnapshot;
   files: Array<{ path: string; content: string; changedRanges?: LineRange[] }>;
   findings: Array<{ path: string; severity: string; title: string }>;
+  /** Also draw a Mermaid flowchart of the change (Analysis tools → Diagram in the PR summary). */
+  diagram?: boolean;
 }): string {
   const { snapshot: pr } = opts;
   let budget = MAX_PROMPT_CODE_LINES;
@@ -108,8 +134,18 @@ Return ONLY a JSON object with this shape:
     { "name": "Description check", ... } — "warning" only when the description is empty or doesn't say what the change does. Don't ask for a testing section, a template, screenshots or a particular format,
     { "name": "Linked issues check", ... if the description references issues (#123 or links), does the code address them? If none are referenced, "pass" and say none are linked },
     { "name": "Out of scope changes check", ... are there changes unrelated to the PR's stated purpose? }
-  ]
-}
+  ]${
+    opts.diagram
+      ? `,
+  "diagram": "a Mermaid flowchart of how the changed code works" or null`
+      : ''
+  }
+}${
+    opts.diagram
+      ? `
+For "diagram": start with "flowchart LR". Show the main pieces this change touches and how data or control flows between them: callers, services, external systems (GitHub, a queue, an API) and data stores (draw stores as cylinders, e.g. db[("ScanJob")]). 5 to 14 nodes, labels under 5 words in double quotes, node ids of letters and numbers only, one edge per line ("a --> b"). No styling, classes, click handlers, links or HTML. Use null when there's no flow worth drawing (documentation, config, renames, a one-line fix).`
+      : ''
+  }
 Keep every explanation under 40 words, in plain language. Use "warning" for something worth fixing that shouldn't block the merge, "fail" only for something that should. The title and description checks are never "fail".`;
 }
 

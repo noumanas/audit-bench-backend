@@ -67,7 +67,7 @@ export class GitlabController {
 
   @Post('mr')
   async reviewMr(@CurrentUser() user: RequestUser, @Body() dto: ReviewMrDto) {
-    const { files, url, headSha, diffRefs, sourceBranch, targetBranch } = await this.gitlabService.fetchMrFiles(
+    const { files, url, headSha, diffRefs, sourceBranch, targetBranch, state } = await this.gitlabService.fetchMrFiles(
       user.id,
       dto.projectId,
       dto.mrIid,
@@ -77,6 +77,7 @@ export class GitlabController {
       sourceType: 'gitlab_mr',
       pullRequestUrl: url,
       provider: dto.provider,
+      prState: state,
       prContext: { kind: 'gitlab', projectId: dto.projectId, mrIid: dto.mrIid, headSha, diffRefs, sourceBranch, targetBranch },
     });
   }

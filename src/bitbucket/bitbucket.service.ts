@@ -1,3 +1,4 @@
+import { PullRequestState, bitbucketPrState } from '../common/merge-readiness';
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,6 +43,8 @@ export interface BitbucketPrDetails {
   url: string;
   sourceBranch: string;
   destinationBranch: string;
+  /** Where the PR stands when fetched. */
+  state: PullRequestState;
 }
 
 function assertName(...names: string[]) {
@@ -216,6 +219,7 @@ export class BitbucketService implements OnModuleInit, PrPublisher {
       url: pr.links?.html?.href ?? `https://bitbucket.org/${workspace}/${slug}/pull-requests/${pullId}`,
       sourceBranch: pr.source?.branch?.name ?? '',
       destinationBranch: pr.destination?.branch?.name ?? '',
+      state: bitbucketPrState(pr.state),
     };
   }
 

@@ -12,6 +12,7 @@ var GitlabService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.GitlabService = void 0;
 exports.mapGitlabContributorStats = mapGitlabContributorStats;
+const merge_readiness_1 = require("../common/merge-readiness");
 const common_1 = require("@nestjs/common");
 const git_host_errors_1 = require("../common/git-host-errors");
 const crypto = require("crypto");
@@ -223,6 +224,7 @@ let GitlabService = GitlabService_1 = class GitlabService {
             diffRefs,
             sourceBranch: mr.source_branch,
             targetBranch: mr.target_branch,
+            state: (0, merge_readiness_1.gitlabMrState)(mr.state),
         };
     }
     async fetchFileContent(token, projectId, path, ref) {

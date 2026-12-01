@@ -77,6 +77,7 @@ export class BitbucketController {
         sourceType: 'bitbucket_pr',
         pullRequestUrl: pr.url,
         provider: dto.provider,
+        prState: pr.state,
         prContext: {
           kind: 'bitbucket',
           workspace: dto.workspace,

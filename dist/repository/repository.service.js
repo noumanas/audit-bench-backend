@@ -237,6 +237,8 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             isPublic: opts.isPublic,
             shareId: opts.shareId,
             requesterIpHash: opts.requesterIpHash,
+            prState: meta.prState ??
+                (opts.prSnapshot ? (opts.prSnapshot.merged ? 'merged' : opts.prSnapshot.state === 'closed' ? 'closed' : 'open') : 'open'),
             prSnapshot: opts.prSnapshot
                 ? {
                     ...opts.prSnapshot,
@@ -374,14 +376,16 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
                 }
             }
             let prInsights = null;
+            const wantDiagram = (0, review_thresholds_1.toolEnabled)(rules.thresholds, 'diagram');
             if (job.sourceType === 'github_pr' && job.prSnapshot && anyFreshAiInvoked && files.length) {
                 try {
                     const { result, usage } = await this.llm.completeStructured(providerName, (0, pr_insights_1.buildInsightsPrompt)({
                         snapshot: job.prSnapshot,
                         files,
                         findings: succeededByFile.flatMap(({ path, result: r }) => r.findings.map((f) => ({ path, severity: f.severity, title: f.title }))),
+                        diagram: wantDiagram,
                     }), pr_insights_1.prInsightsSchema);
-                    prInsights = (0, pr_insights_1.softenWordingChecks)(result);
+                    prInsights = { ...(0, pr_insights_1.softenWordingChecks)(result), diagram: wantDiagram ? (0, pr_insights_1.safeMermaid)(result.diagram) : null };
                     totalUsage = (0, types_1.addUsage)(totalUsage, usage);
                 }
                 catch (err) {
@@ -506,6 +510,20 @@ let RepositoryService = RepositoryService_1 = class RepositoryService {
             data: { ...data, ...(outcome.ok && outcome.repeats ? { prRepeatStats: { ...outcome.repeats } } : {}) },
         });
         return data;
+    }
+    async markPullRequestState(target, state, owner) {
+        const match = target.sourceType === 'gitlab_mr'
+            ? {
+                sourceType: 'gitlab_mr',
+                AND: [
+                    { OR: [{ prContext: { path: ['projectId'], equals: Number(target.projectId) } }, { prContext: { path: ['projectId'], equals: String(target.projectId) } }] },
+                    { prContext: { path: ['mrIid'], equals: target.mrIid } },
+                ],
+            }
+            : { sourceType: target.sourceType, sourceName: { equals: target.sourceName, mode: 'insensitive' } };
+        const where = { AND: [match, (0, workspace_scope_1.workspaceWhere)(owner)] };
+        const { count } = await this.prisma.scanJob.updateMany({ where, data: { prState: state, prStateAt: new Date() } });
+        return count;
     }
     async buildPrFeedback(jobId, scanUrl) {
         const job = await this.prisma.scanJob.findUniqueOrThrow({ where: { id: jobId }, include: { files: true } });

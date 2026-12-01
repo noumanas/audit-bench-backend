@@ -32,6 +32,8 @@ export interface ReportFinding {
   line: number | null;
   sourceName: string;
   sourceType: string;
+  /** The repository, the same for manual and automatic reviews (see repoIdentity). */
+  repo: string;
   pullRequest: boolean;
   pullRequestUrl: string | null;
   createdAt: string;
@@ -41,6 +43,8 @@ export interface ReportFinding {
 }
 
 export interface FindingsReport {
+  /** True when the range held more rows than one report reads (see AnalyticsService.readAll): the numbers are partial. */
+  truncated?: boolean;
   windowDays: number;
   scope: 'security' | 'all';
   /** Open findings (not marked won't fix) by severity, and how many reviews they're spread over. */
@@ -72,6 +76,26 @@ export function windowStart(now: Date, days: number): Date {
 /** "acme/api #12" → "acme/api": the repository a scan's source name belongs to. */
 export function repoOf(sourceName: string): string {
   return sourceName.replace(/\s*[#!]\d+$/, '').trim() || sourceName;
+}
+
+/**
+ * The repository a review belongs to, the same however it was started: from
+ * the pull request's URL when there is one (GitLab names a project
+ * "group/project" in manual reviews but "project 42" in automatic ones), and
+ * from the source name otherwise.
+ */
+export function repoIdentity(sourceName: string, pullRequestUrl?: string | null): string {
+  if (pullRequestUrl) {
+    try {
+      const path = new URL(pullRequestUrl).pathname.replace(/^\/+/, '');
+      if (path.includes('/-/')) return path.split('/-/')[0]; // GitLab: group/project/-/merge_requests/7
+      const m = /^(.+?)\/(?:pull|pull-requests)\/\d+/.exec(path); // GitHub, Bitbucket
+      if (m) return m[1];
+    } catch {
+      // Not a URL: fall back to the name.
+    }
+  }
+  return repoOf(sourceName);
 }
 
 function incompleteReason(s: ReportScan): string | null {
@@ -134,7 +158,7 @@ export function buildFindingsReport(
         if (status !== 'wont_fix') {
           open[severity].findings++;
           open[severity].reviews.add(scan.id);
-          const repo = repoOf(scan.sourceName);
+          const repo = repoIdentity(scan.sourceName, scan.pullRequestUrl);
           repoOpen.set(repo, (repoOpen.get(repo) ?? 0) + 1);
         }
         findings.push({
@@ -148,6 +172,7 @@ export function buildFindingsReport(
           line: f.line ?? null,
           sourceName: scan.sourceName,
           sourceType: scan.sourceType,
+          repo: repoIdentity(scan.sourceName, scan.pullRequestUrl),
           pullRequest: PR_SOURCES.has(scan.sourceType),
           pullRequestUrl: scan.pullRequestUrl,
           createdAt: scan.createdAt.toISOString(),

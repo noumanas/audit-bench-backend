@@ -2,6 +2,20 @@ import { Verdict } from '@prisma/client';
 import { isPaidPlan } from './review-limits';
 
 /** What GitHub reported about a pull request when it was reviewed. Persisted on ScanJob.prSnapshot. */
+/** Where a pull or merge request stands, in the same three words for every host. */
+export type PullRequestState = 'open' | 'merged' | 'closed';
+
+/** GitLab's MR state ("opened", "merged", "closed", "locked") as a PullRequestState. */
+export function gitlabMrState(state: string | undefined): PullRequestState {
+  return state === 'merged' ? 'merged' : state === 'closed' ? 'closed' : 'open';
+}
+
+/** Bitbucket's PR state ("OPEN", "MERGED", "DECLINED", "SUPERSEDED") as a PullRequestState. */
+export function bitbucketPrState(state: string | undefined): PullRequestState {
+  const s = (state ?? '').toUpperCase();
+  return s === 'MERGED' ? 'merged' : s === 'DECLINED' || s === 'SUPERSEDED' ? 'closed' : 'open';
+}
+
 export interface PrSnapshot {
   owner: string;
   repo: string;

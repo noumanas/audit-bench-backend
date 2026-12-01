@@ -69,6 +69,8 @@ describe('buildPrReviewReport', () => {
     const out = buildPrReviewReport([manual, auto, other], [], { windowDays: 7, now });
     expect(out.current.pullRequests).toBe(2);
     expect(out.current.reviews).toBe(3);
+    // And the project ranks once, not split by the two names.
+    expect(out.topRepos.byReviews[0]).toEqual({ repo: 'group/project', value: 2 });
   });
 
   it('reports the addressed rate and comment ratings from team feedback', () => {

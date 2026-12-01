@@ -1,3 +1,4 @@
+import type { PullRequestState } from '../common/merge-readiness';
 import { LineRange } from '../common/diff-ranges';
 export interface GitlabProjectSummary {
     id: number;
@@ -36,4 +37,5 @@ export interface GitlabMrDetails {
     };
     sourceBranch: string;
     targetBranch: string;
+    state: PullRequestState;
 }

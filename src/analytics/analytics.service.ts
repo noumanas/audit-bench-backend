@@ -49,6 +49,9 @@ function startOfDayUtc(d: Date): string {
  * averages over the newest 1,000 of each still describe the period.
  */
 const MAX_RESOURCES_PER_KIND = 1000;
+/** Rows per batch when a report reads its whole range, and the ceiling past which it reports itself partial. */
+const REPORT_BATCH = 1000;
+const MAX_REPORT_ROWS = 50_000;
 
 @Injectable()
 export class AnalyticsService {
@@ -194,6 +197,29 @@ export class AnalyticsService {
   }
 
   /**
+   * Reads every row a report covers, in id-ordered batches, so totals are
+   * computed over the whole range rather than the newest N. MAX_REPORT_ROWS
+   * is a safety ceiling: a report that reaches it says so (`truncated`)
+   * instead of silently showing smaller numbers.
+   */
+  private async readAll<T extends { id: string }>(page: (cursor?: string) => Promise<T[]>): Promise<{ rows: T[]; truncated: boolean }> {
+    const rows: T[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const batch = await page(cursor);
+      rows.push(...batch);
+      if (batch.length < REPORT_BATCH) return { rows, truncated: false };
+      if (rows.length >= MAX_REPORT_ROWS) return { rows, truncated: true };
+      cursor = batch[batch.length - 1].id;
+    }
+  }
+
+  /** Prisma paging for readAll: the next batch after `cursor`, in id order. */
+  private static page(cursor?: string) {
+    return { orderBy: { id: 'asc' as const }, take: REPORT_BATCH, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) };
+  }
+
+  /**
    * Findings across scans and pull request reviews in the window (see
    * buildFindingsReport): the Security page ("security") and Analytics →
    * Bugs caught ("all").
@@ -206,29 +232,30 @@ export class AnalyticsService {
   ): Promise<FindingsReport> {
     const now = new Date();
     const since = windowStart(now, windowDays);
-    const scans = await this.prisma.scanJob.findMany({
-      where: {
-        ...workspaceWhere(actor),
-        createdAt: { gte: since },
-        ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
-      },
-      select: {
-        id: true,
-        sourceName: true,
-        sourceType: true,
-        pullRequestUrl: true,
-        status: true,
-        error: true,
-        prPublishError: true,
-        fileCount: true,
-        filesScanned: true,
-        createdAt: true,
-        files: { select: { id: true, path: true, findings: true, findingStatuses: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: MAX_RESOURCES_PER_KIND,
-    });
-    return buildFindingsReport(scans, { windowDays, scope, now });
+    const { rows: scans, truncated } = await this.readAll((cursor) =>
+      this.prisma.scanJob.findMany({
+        where: {
+          ...workspaceWhere(actor),
+          createdAt: { gte: since },
+          ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+        },
+        select: {
+          id: true,
+          sourceName: true,
+          sourceType: true,
+          pullRequestUrl: true,
+          status: true,
+          error: true,
+          prPublishError: true,
+          fileCount: true,
+          filesScanned: true,
+          createdAt: true,
+          files: { select: { id: true, path: true, findings: true, findingStatuses: true } },
+        },
+        ...AnalyticsService.page(cursor),
+      }),
+    );
+    return { ...buildFindingsReport(scans, { windowDays, scope, now }), ...(truncated ? { truncated } : {}) };
   }
 
   /** Pull request review analytics for the window, with the window before it for comparison (Analytics → PR reviews). */
@@ -241,38 +268,43 @@ export class AnalyticsService {
       ? { organizationId: actor.organizationId }
       : { userId: actor.id, organizationId: null };
     const [scans, feedback] = await Promise.all([
-      this.prisma.scanJob.findMany({
-        where: {
-          ...workspaceWhere(actor),
-          createdAt: { gte: since },
-          sourceType: { in: [...PR_REVIEW_SOURCE_TYPES] as ScanSourceType[] },
-          ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
-        },
-        select: {
-          sourceType: true,
-          pullRequestUrl: true,
-          sourceName: true,
-          createdAt: true,
-          completedAt: true,
-          status: true,
-          verdict: true,
-          files: { select: { findings: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: MAX_RESOURCES_PER_KIND,
-      }),
-      this.prisma.findingFeedback.findMany({
-        where: {
-          ...feedbackScope,
-          createdAt: { gte: start },
-          source: { in: ['outcome', 'reaction'] },
-          ...(repoFilter ? { repo: { contains: repoFilter, mode: 'insensitive' } } : {}),
-        },
-        select: { repo: true, signal: true, source: true, createdAt: true },
-        take: 20_000,
-      }),
+      this.readAll((cursor) =>
+        this.prisma.scanJob.findMany({
+          where: {
+            ...workspaceWhere(actor),
+            createdAt: { gte: since },
+            sourceType: { in: [...PR_REVIEW_SOURCE_TYPES] as ScanSourceType[] },
+            ...(repoFilter ? { sourceName: { contains: repoFilter, mode: 'insensitive' } } : {}),
+          },
+          select: {
+            id: true,
+            sourceType: true,
+            pullRequestUrl: true,
+            sourceName: true,
+            createdAt: true,
+            completedAt: true,
+            status: true,
+            verdict: true,
+            files: { select: { findings: true } },
+          },
+          ...AnalyticsService.page(cursor),
+        }),
+      ),
+      this.readAll((cursor) =>
+        this.prisma.findingFeedback.findMany({
+          where: {
+            ...feedbackScope,
+            createdAt: { gte: start },
+            source: { in: ['outcome', 'reaction'] },
+            ...(repoFilter ? { repo: { contains: repoFilter, mode: 'insensitive' } } : {}),
+          },
+          select: { id: true, repo: true, signal: true, source: true, createdAt: true },
+          ...AnalyticsService.page(cursor),
+        }),
+      ),
     ]);
-    return buildPrReviewReport(scans, feedback, { windowDays, now });
+    const truncated = scans.truncated || feedback.truncated;
+    return { ...buildPrReviewReport(scans.rows, feedback.rows, { windowDays, now }), ...(truncated ? { truncated } : {}) };
   }
 
   async repos(actor: WorkspaceActor): Promise<string[]> {

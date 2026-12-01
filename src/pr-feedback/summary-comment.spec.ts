@@ -211,7 +211,65 @@ describe('confidence score and findings by priority', () => {
     expect(p2).toBeGreaterThan(p1);
   });
 
+  // Reported by a reviewer: failed CI or a conflict still printed "5/5, safe to merge".
+  it('never calls a pull request safe to merge while CI fails or it conflicts', () => {
+    const blocked = { ...base, verdict: 'pass' as const, readiness: { status: 'not_ready' as const, blockers: ['1 CI check failing: tests (3.11).'], notes: [] } };
+    expect(confidenceScore(blocked)).toEqual({ score: 2, advice: 'Not ready to merge: 1 CI check failing: tests (3.11).' });
+    const both = { ...blocked, findings: [f('critical', 'Anyone can edit any invoice')] };
+    expect(confidenceScore(both)).toEqual({
+      score: 2,
+      advice: 'Do not merge until "Anyone can edit any invoice" is fixed. Also not ready to merge: 1 CI check failing: tests (3.11).',
+    });
+    const conflict = {
+      ...base,
+      verdict: 'pass' as const,
+      checks: [{ name: 'Merge conflicts', status: 'fail' as const, explanation: 'This branch conflicts with main.' }],
+    };
+    expect(confidenceScore(conflict as never)).toEqual({ score: 2, advice: 'Not ready to merge: Merge conflicts: This branch conflicts with main.' });
+  });
+
   it('gives no score to a free review made with local checks only', () => {
     expect(buildSummaryBody({ ...base, local: true }, { posted: 0 })).not.toContain('Confidence score');
+  });
+});
+
+describe('diagram', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { safeMermaid, buildInsightsPrompt } = require('./pr-insights') as typeof import('./pr-insights');
+  const flow = 'flowchart LR\n  a["GitHub events"] --> b["Match workspace"]\n  b --> db[("ScanJob")]';
+  const insights = {
+    walkthrough: 'Adds reports.',
+    files: [],
+    mergeRisk: { level: 'high' as const, explanation: 'Touches shared review flows.' },
+    checks: [],
+  };
+  const base = { verdict: 'pass' as const, summary: 's', findings: [] };
+
+  it('draws the diagram as a Mermaid block in its own section of the summary', () => {
+    const body = buildSummaryBody({ ...base, insights: { ...insights, diagram: flow } }, { posted: 0 });
+    expect(body).toContain('<summary>📊 Diagram</summary>');
+    expect(body).toContain('```mermaid\nflowchart LR');
+    expect(buildSummaryBody({ ...base, insights }, { posted: 0 })).not.toContain('Diagram');
+  });
+
+  it('only posts plain flowcharts: no click handlers, links, HTML, config or oversized charts', () => {
+    expect(safeMermaid(flow)).toBe(flow);
+    expect(safeMermaid('```mermaid\n' + flow + '\n```')).toBe(flow);
+    expect(safeMermaid('sequenceDiagram\n a->>b: hi')).toBeNull();
+    expect(safeMermaid(flow + '\n  click a "https://evil.example"')).toBeNull();
+    expect(safeMermaid('%%{init: {"securityLevel":"loose"}}%%\n' + flow)).toBeNull();
+    expect(safeMermaid(flow + '\n  c["<img src=x onerror=alert(1)>"] --> a')).toBeNull();
+    expect(safeMermaid('flowchart LR\n' + Array.from({ length: 80 }, (_, i) => `  n${i} --> n${i + 1}`).join('\n'))).toBeNull();
+    expect(safeMermaid(null)).toBeNull();
+  });
+
+  it('asks for a diagram only when the team has it switched on', () => {
+    const opts = {
+      snapshot: { owner: 'a', repo: 'b', number: 1, title: 't', headRef: 'h', baseRef: 'm', additions: 1, deletions: 0, changedFiles: 1, body: '' } as never,
+      files: [],
+      findings: [],
+    };
+    expect(buildInsightsPrompt({ ...opts, diagram: true })).toContain('"diagram": "a Mermaid flowchart');
+    expect(buildInsightsPrompt(opts)).not.toContain('"diagram"');
   });
 });

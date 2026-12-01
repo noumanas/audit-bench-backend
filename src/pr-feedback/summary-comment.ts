@@ -1,7 +1,7 @@
 import { BRAND_MARK_DATA_URI, BRAND_PURPLE } from '../common/brand';
 import { MergeReadiness } from '../common/merge-readiness';
 import { PrFeedback, REVIEW_FOOTER, automatedReviewNotice } from './pr-feedback.types';
-import { PreMergeCheck } from './pr-insights';
+import { PreMergeCheck, safeMermaid } from './pr-insights';
 import { PRIORITY, categoryIcon } from './inline-comment';
 
 /** Hidden marker on the summary, so Audit Bench Ai can tell its own summaries apart. */
@@ -80,6 +80,23 @@ const IMPACT_LABEL = { minimal: 'Minimal impact', low: 'Low impact', medium: 'Me
  * verdict. 1: several critical findings.
  */
 export function confidenceScore(feedback: PrFeedback): { score: number; advice: string } {
+  const base = scoreFromFindings(feedback);
+  // Known blockers outside the code (failing CI, merge conflicts) cap the score and lead the advice.
+  const failed = (feedback.checks ?? []).find((c) => c.status === 'fail');
+  const blocker =
+    feedback.readiness?.status === 'not_ready'
+      ? (feedback.readiness.blockers[0] ?? (failed ? `${failed.name}: ${failed.explanation}` : null))
+      : failed
+        ? `${failed.name}: ${failed.explanation}`
+        : null;
+  if (!blocker) return base;
+  const reason = blocker.replace(/\.\s*$/, '');
+  return base.score <= 2
+    ? { score: base.score, advice: `${base.advice} Also not ready to merge: ${reason}.` }
+    : { score: 2, advice: `Not ready to merge: ${reason}.` };
+}
+
+function scoreFromFindings(feedback: PrFeedback): { score: number; advice: string } {
   const count = (s: string) => feedback.findings.filter((f) => f.severity === s).length;
   const critical = count('critical');
   const high = count('high');
@@ -243,6 +260,10 @@ export function buildSummaryBody(feedback: PrFeedback, opts: { posted?: number; 
       ]),
       '',
     );
+    // GitHub and GitLab render Mermaid code blocks as diagrams. Re-checked here
+    // too: a stored review from before the check must not post anything unsafe.
+    const diagram = safeMermaid(insights.diagram);
+    if (diagram) lines.push(...details('📊 Diagram', ['```mermaid', diagram, '```'], true), '');
   }
 
   const counts = ['critical', 'high', 'medium', 'low']

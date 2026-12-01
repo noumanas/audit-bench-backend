@@ -12,8 +12,8 @@ export declare class QuotaService {
     private countUsage;
     getUsage(userId: string, db?: Db): Promise<{
         plan: {
-            id: string;
             name: string;
+            id: string;
             createdAt: Date;
             slug: string;
             priceMonthlyCents: number;

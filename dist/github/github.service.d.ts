@@ -9,6 +9,7 @@ export type { GithubAuth };
 import { ContributorStat, ScannedFile } from '../analysis/types';
 import { buildSummaryBody } from '../pr-feedback/summary-comment';
 import type { DoraDeployment, DoraPullRequest } from '../analytics/dora';
+import { WorkspaceActor } from '../common/workspace-scope';
 export declare function fetchWithRetry(url: string, init: RequestInit, attempts?: number): Promise<Response>;
 export declare class GithubService implements OnModuleInit, PrPublisher {
     private readonly prisma;
@@ -32,6 +33,12 @@ export declare class GithubService implements OnModuleInit, PrPublisher {
     }>;
     private linkedInstallations;
     authFor(userId: string, owner: string): Promise<GithubAuth>;
+    private readonly prStateRefreshedAt;
+    refreshPullRequestStates(actor: WorkspaceActor): Promise<{
+        checked: number;
+        updated: number;
+        skipped?: string;
+    }>;
     listReposFor(userId: string): Promise<GithubRepoSummary[]>;
     private listInstallationRepos;
     listRepos(auth: GithubAuth): Promise<GithubRepoSummary[]>;

@@ -31,6 +31,9 @@ const summary_comment_1 = require("../pr-feedback/summary-comment");
 Object.defineProperty(exports, "buildSummaryBody", { enumerable: true, get: function () { return summary_comment_1.buildSummaryBody; } });
 const check_run_1 = require("../pr-feedback/check-run");
 const github_pr_snapshot_1 = require("../common/github-pr-snapshot");
+const workspace_scope_1 = require("../common/workspace-scope");
+const PR_STATE_REFRESH_LIMIT = 30;
+const PR_STATE_REFRESH_COOLDOWN_MS = 60_000;
 const GITHUB_API = 'https://api.github.com';
 const REPO_CONTEXT_MAX_KB = 50 * 1024;
 const PR_FILE_FETCH_CONCURRENCY = 8;
@@ -130,6 +133,68 @@ let GithubService = GithubService_1 = class GithubService {
         throw new common_1.BadRequestException(installations.length
             ? `The Audit Bench Ai GitHub App isn't installed on ${owner}. Install it there and choose this repository, or connect a GitHub token.`
             : 'Connect GitHub first: install the Audit Bench Ai GitHub App on just the repositories you want reviewed, or connect a token.');
+    }
+    prStateRefreshedAt = new Map();
+    async refreshPullRequestStates(actor) {
+        const last = this.prStateRefreshedAt.get(actor.id) ?? 0;
+        if (Date.now() - last < PR_STATE_REFRESH_COOLDOWN_MS)
+            return { checked: 0, updated: 0, skipped: 'refreshed recently' };
+        this.prStateRefreshedAt.set(actor.id, Date.now());
+        const startedAt = new Date();
+        const scans = await this.prisma.scanJob.findMany({
+            where: {
+                AND: [(0, workspace_scope_1.workspaceWhere)(actor), { OR: [{ prState: 'open' }, { prState: null }] }],
+                sourceType: 'github_pr',
+                createdAt: { gte: new Date(Date.now() - 120 * 86_400_000) },
+            },
+            select: { sourceName: true, prContext: true, userId: true },
+            orderBy: [{ prStateAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
+            take: 500,
+        });
+        const seen = new Set();
+        const targets = scans.filter((s) => {
+            const key = s.sourceName.toLowerCase();
+            if (seen.has(key))
+                return false;
+            seen.add(key);
+            return true;
+        }).slice(0, PR_STATE_REFRESH_LIMIT);
+        let updated = 0;
+        const limit = pLimit(5);
+        await Promise.all(targets.map((s) => limit(async () => {
+            const ctx = s.prContext;
+            const m = /^([^/]+)\/(.+)#(\d+)$/.exec(s.sourceName);
+            const owner = ctx?.owner ?? m?.[1];
+            const repo = ctx?.repo ?? m?.[2];
+            const number = ctx?.pullNumber ?? (m ? Number(m[3]) : undefined);
+            if (!owner || !repo || !number)
+                return;
+            const where = {
+                AND: [
+                    { sourceType: 'github_pr', sourceName: { equals: s.sourceName, mode: 'insensitive' } },
+                    (0, workspace_scope_1.workspaceWhere)(actor),
+                    { OR: [{ prStateAt: null }, { prStateAt: { lt: startedAt } }] },
+                ],
+            };
+            let state = null;
+            try {
+                const token = await this.requireToken(await this.authFor(s.userId, owner));
+                const res = await fetch(`${GITHUB_API}/repos/${(0, github_url_1.repoApiPath)(owner, repo)}/pulls/${number}`, { headers: this.authHeaders(token) });
+                if (res.ok) {
+                    const pr = (await res.json());
+                    state = pr.merged ? 'merged' : pr.state === 'closed' ? 'closed' : 'open';
+                }
+            }
+            catch {
+            }
+            const { count } = await this.prisma.scanJob.updateMany({
+                where,
+                data: state ? { prState: state, prStateAt: new Date() } : { prStateAt: new Date() },
+            });
+            if (state && state !== 'open' && count > 0)
+                updated++;
+        })));
+        return { checked: targets.length, updated };
     }
     async listReposFor(userId) {
         const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { githubToken: true } });

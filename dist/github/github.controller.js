@@ -33,6 +33,9 @@ let GithubController = class GithubController {
     status(user) {
         return this.githubService.status(user.id);
     }
+    refreshPrStates(user) {
+        return this.githubService.refreshPullRequestStates(user);
+    }
     connect(user, dto) {
         return this.githubService.connect(user.id, dto.token);
     }
@@ -117,6 +120,13 @@ __decorate([
     __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", void 0)
 ], GithubController.prototype, "status", null);
+__decorate([
+    (0, common_1.Post)('pr-states/refresh'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], GithubController.prototype, "refreshPrStates", null);
 __decorate([
     (0, common_1.Post)('connect'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),

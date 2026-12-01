@@ -1,5 +1,5 @@
 import type { Finding } from '../common/finding.schema';
-import { repoOf, windowStart } from './findings-report';
+import { repoIdentity, windowStart } from './findings-report';
 
 /** The scan fields the pull request report reads (PR and MR reviews only). */
 export interface PrReportScan {
@@ -37,6 +37,8 @@ type Sev = 'critical' | 'high' | 'medium' | 'low';
 const SEVERITIES: Sev[] = ['critical', 'high', 'medium', 'low'];
 
 export interface PrReviewReport {
+  /** True when the range held more rows than one report reads (see AnalyticsService.readAll): the numbers are partial. */
+  truncated?: boolean;
   windowDays: number;
   current: PeriodTotals;
   /** The same window immediately before, for the change figures. */
@@ -113,7 +115,7 @@ export function buildPrReviewReport(
   const repoTime = new Map<string, number[]>();
   const verdicts = { pass: 0, needs_work: 0, do_not_ship: 0 };
   for (const s of current) {
-    const repo = repoOf(s.sourceName);
+    const repo = repoIdentity(s.sourceName, s.pullRequestUrl);
     (repoReviews.get(repo) ?? repoReviews.set(repo, []).get(repo)!).push(1);
     (repoBugs.get(repo) ?? repoBugs.set(repo, []).get(repo)!).push(findingsOf(s).length);
     const secs = seconds(s);

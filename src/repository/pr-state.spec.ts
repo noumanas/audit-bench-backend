@@ -103,4 +103,56 @@ describe('GithubService.refreshPullRequestStates', () => {
     expect(data.prStateAt).toBeInstanceOf(Date);
     expect(where.AND[1]).toEqual({ OR: [{ organizationId: 'org1' }, { userId: 'u2', organizationId: null }] });
   });
+
+  // Reported by a reviewer: for a team member, the state filter replaced the team filter.
+  it('keeps the team filter when choosing which pull requests to check', async () => {
+    const prisma = {
+      user: { findUniqueOrThrow: jest.fn() },
+      scanJob: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
+    };
+    const service = new GithubService(prisma as never, {} as never, {} as never, {} as never);
+    await service.refreshPullRequestStates({ id: 'u3', organizationId: 'org9' });
+    const where = prisma.scanJob.findMany.mock.calls[0][0].where;
+    expect(where.AND).toEqual([
+      { OR: [{ organizationId: 'org9' }, { userId: 'u3', organizationId: null }] },
+      { OR: [{ prState: 'open' }, { prState: null }] },
+    ]);
+    expect(where).not.toHaveProperty('OR');
+  });
+
+  // Reported by a reviewer: a refresh that read "closed" could overwrite a reopen that arrived meanwhile.
+  it('never overwrites a state recorded after the refresh began', async () => {
+    const prisma = {
+      user: { findUniqueOrThrow: jest.fn().mockResolvedValue({ githubToken: 'enc' }) },
+      scanJob: {
+        findMany: jest.fn().mockResolvedValue([{ sourceName: 'acme/api#5', prContext: { owner: 'acme', repo: 'api', pullNumber: 5 }, userId: 'u4' }]),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+    const service = new GithubService(prisma as never, {} as never, {} as never, {} as never);
+    jest.spyOn(service as unknown as { requireToken: () => Promise<string> }, 'requireToken').mockResolvedValue('token');
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ state: 'closed', merged: false }) })) as never;
+    const before = Date.now();
+    const result = await service.refreshPullRequestStates({ id: 'u4', organizationId: null });
+    const guard = prisma.scanJob.updateMany.mock.calls[0][0].where.AND[2];
+    expect(guard.OR[0]).toEqual({ prStateAt: null });
+    expect(guard.OR[1].prStateAt.lt.getTime()).toBeGreaterThanOrEqual(before);
+    // The update matched nothing (a reopen got there first), so nothing counts as updated.
+    expect(result.updated).toBe(0);
+  });
+});
+
+// Reported by a reviewer: GitLab and Bitbucket reviews of a merged or closed request started as open.
+describe('host pull request states', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { gitlabMrState, bitbucketPrState } = require('../common/merge-readiness') as typeof import('../common/merge-readiness');
+  it('reads GitLab and Bitbucket states as open, merged or closed', () => {
+    expect([gitlabMrState('opened'), gitlabMrState('merged'), gitlabMrState('closed'), gitlabMrState('locked')]).toEqual(['open', 'merged', 'closed', 'open']);
+    expect([bitbucketPrState('OPEN'), bitbucketPrState('MERGED'), bitbucketPrState('DECLINED'), bitbucketPrState('SUPERSEDED')]).toEqual([
+      'open',
+      'merged',
+      'closed',
+      'closed',
+    ]);
+  });
 });

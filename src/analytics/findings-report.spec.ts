@@ -1,4 +1,4 @@
-import { ReportScan, buildFindingsReport, repoOf } from './findings-report';
+import { ReportScan, buildFindingsReport, repoIdentity, repoOf } from './findings-report';
 
 const now = new Date('2026-12-01T12:00:00Z');
 const f = (over: Record<string, unknown>) => ({
@@ -43,6 +43,7 @@ describe('buildFindingsReport', () => {
     scan({
       id: 's2',
       sourceName: 'acme/web #3',
+      pullRequestUrl: 'https://github.com/acme/web/pull/3',
       createdAt: new Date('2026-11-28T09:00:00Z'),
       files: [{ id: 'f2', path: 'app.ts', findings: [f({ severity: 'medium', verification: 'confirmed' })], findingStatuses: null }],
     }),
@@ -113,5 +114,20 @@ describe('repoOf', () => {
     expect(repoOf('acme/api #12')).toBe('acme/api');
     expect(repoOf('group/proj !7')).toBe('group/proj');
     expect(repoOf('acme/api')).toBe('acme/api');
+  });
+});
+
+describe('repoIdentity', () => {
+  // Reported by a reviewer: manual and automatic GitLab reviews of one project ranked as two.
+  it('reads the repository from the pull request URL, so every review of one project groups together', () => {
+    expect(repoIdentity('project 42 !7', 'https://gitlab.com/group/sub/project/-/merge_requests/7')).toBe('group/sub/project');
+    expect(repoIdentity('group/sub/project !7', 'https://gitlab.com/group/sub/project/-/merge_requests/7')).toBe('group/sub/project');
+    expect(repoIdentity('acme/api#3', 'https://github.com/acme/api/pull/3')).toBe('acme/api');
+    expect(repoIdentity('ws/repo#4', 'https://bitbucket.org/ws/repo/pull-requests/4')).toBe('ws/repo');
+  });
+
+  it('falls back to the source name without a usable URL', () => {
+    expect(repoIdentity('acme/api', null)).toBe('acme/api');
+    expect(repoIdentity('acme/api #9', 'not a url')).toBe('acme/api');
   });
 });
