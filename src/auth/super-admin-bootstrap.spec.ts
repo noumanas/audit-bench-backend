@@ -26,7 +26,8 @@ describe('super_admin is never granted on an unverified email', () => {
     jest.spyOn(auth, 'buildSession').mockReturnValue({} as never);
     await auth.signup({ email: 'Owner@Acme.com', password: 'a-long-password-1', name: 'Mallory' } as never, {} as never);
     expect(create.mock.calls[0][0].data.role).toBe('user');
-  });
+    // Real password hashing (bcrypt, cost 12): slow under full-suite load.
+  }, 20_000);
 
   const oauthRole = async (provider: 'google' | 'github' | 'gitlab') => {
     const create = jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'u1', ...data }));

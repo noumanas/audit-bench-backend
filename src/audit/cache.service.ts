@@ -12,8 +12,9 @@ import { WithdrawnFinding } from '../common/finding.schema';
  * review returns, so results cached under the old rules aren't served as if
  * the new engine produced them. v2: context-aware review (docs/review-engine.md).
  * v3: Ruff for Python, definitions of called code, finding source, withdrawn findings.
+ * v4: same-file callers with what they do first; no caller-dependent guesses.
  */
-export const REVIEW_ENGINE_VERSION = 'engine-v3';
+export const REVIEW_ENGINE_VERSION = 'engine-v4';
 
 export interface CachedAuditResult extends AuditResult {
   stage1: Stage1Result | null;

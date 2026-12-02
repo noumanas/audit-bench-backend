@@ -190,6 +190,7 @@ Return ONLY a JSON object, no markdown fences, no preamble, with this exact shap
 ${responseShape(true)}
 
 Code outside the windows shown exists but is hidden from you. Never report that something is missing (a check, cleanup, a finally block, error handling, a reset of state) unless the whole function is shown; if a window cuts a function off, assume nothing about the hidden part.
+For a problem that only happens if a caller behaves a certain way (calls it before a write instead of after, passes null, skips a check), check the callers shown first. Report it if a caller shown actually does it. If every call site is shown ("all N call sites shown") and none does, don't report it. If some call sites aren't shown, you may raise it at medium severity at most, naming the condition to check in the callers not shown; never present "if the caller…" as a confirmed bug.
 
 Comment only on the changed (">") lines, and only on real, specific problems a careful reviewer would raise: bugs, missed edge cases, security issues, broken error handling, performance traps, or changes that clearly need a test. Don't comment on style or formatting, don't restate what the code does, and don't invent problems. If the change looks correct, return an empty findings array with verdict "pass". Point "line" (and "endLine" for a multi-line problem) at the exact changed lines.
 

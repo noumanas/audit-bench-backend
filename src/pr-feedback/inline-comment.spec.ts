@@ -90,6 +90,21 @@ describe('inlineCommentBody', () => {
     expect(parseFindingComment(old)).toEqual({ category: 'Testing', title: 'Auth-link failures lack tests' });
   });
 
+  // Reported false positive: an unconfirmed finding came with a one-click change that would have double-counted.
+  it('offers no one-click change or patch for a finding the second check could not confirm', () => {
+    const body = inlineCommentBody(
+      { ...finding, verification: 'uncertain', replacement: 'const counts = applyDelta(base);' },
+      { at: { start: 233, end: 235 } },
+    );
+    expect(body).not.toContain('```suggestion');
+    expect(body).not.toContain("```mjs\nif (req.url === '/auth.md')");
+    expect(body).toContain('_No code change is suggested until this is confirmed._');
+    expect(body).toContain('This was NOT confirmed: first check the callers');
+    // A confirmed one still gets its suggestion.
+    const sure = inlineCommentBody({ ...finding, verification: 'confirmed', replacement: 'x();' }, { at: { start: 233, end: 235 } });
+    expect(sure).toContain('```suggestion');
+  });
+
   it('marks a finding the second check could not confirm', () => {
     const body = inlineCommentBody({ ...finding, verification: 'uncertain' });
     expect(body).toContain("> ⚠️ **Needs review:** a second check couldn't confirm this");
