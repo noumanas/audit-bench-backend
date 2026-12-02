@@ -89,6 +89,15 @@ describe('relatedContextFor', () => {
     expect(ctx).not.toContain('this file, lines 1-');
   });
 
+  // Reported on review: four safe callers shown could hide a fifth that triggers the problem.
+  it('says whether every call site is shown, so a claim about callers is only ruled out against all of them', () => {
+    const callers = Array.from({ length: 6 }, (_, i) => ({ path: `src/c${i}.ts`, content: `import { chargeCustomer } from "./billing";\nchargeCustomer(${i});` }));
+    const many = relatedContextFor(changed, [changed, ...callers]);
+    expect(many).toMatch(/…and \d+ more call sites not shown\./);
+    const one = relatedContextFor(changed, [changed, { path: 'src/only.ts', content: 'chargeCustomer(1);' }]);
+    expect(one).toContain('(all 1 call site outside the review window shown)');
+  });
+
   it('is empty when nothing else uses the change', () => {
     expect(relatedContextFor({ ...changed, changedRanges: [{ start: 9, end: 9 }] }, [changed])).toBe('');
   });

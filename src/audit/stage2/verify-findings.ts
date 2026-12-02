@@ -98,7 +98,7 @@ For each finding, answer these questions from the code shown:
 - Is the construct really what the finding says? A method with the same name as a dangerous function (for example model.eval() in PyTorch, or an ORM's update() method) is not that function.
 - Does the problem actually happen on the lines cited, through a path the code can take? A keyword or a name alone is not evidence.
 - If an input is called unsafe or untrusted, can it actually reach the risky call without being checked or parameterized along the way?
-- Does the claim depend on how callers behave ("if it's called before the write", "if null is passed")? If the callers shown don't do that, reject it; if no callers are shown, it is at most "uncertain".
+- Does the claim depend on how callers behave ("if it's called before the write", "if null is passed")? Reject it only if the code shown rules it out for every caller: every call site is shown (the context says "all N call sites shown") and none does it, or the function itself makes it impossible. If only some callers are shown, or none, it is "uncertain", even when the ones shown are safe.
 ${changed ? '- Is the problem on, or directly caused by, the changed (">") lines? An issue that sits entirely in unchanged code is out of scope for this review.\n' : ''}- Is the severity justified by what could really go wrong?
 
 Then give one verdict per finding:

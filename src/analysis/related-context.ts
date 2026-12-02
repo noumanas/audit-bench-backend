@@ -180,15 +180,22 @@ export function relatedContextFor(changed: ScannedFile, repoFiles: ScannedFile[]
     const word = new RegExp(`(^|[^\\w$])${symbol.replace(/[$?!]/g, '\\$&')}(?![\\w$])`);
     const hits: string[] = [];
     let withContext = 0;
+    // Every call site is counted, shown or not, so the reviewer knows whether it has seen them all.
+    let total = 0;
+    let inViewCount = 0;
     for (const file of candidates) {
-      if (hits.length >= MAX_USAGES_PER_SYMBOL || budget <= 0) break;
       if (!file.content.includes(symbol)) continue;
       const lines = file.content.split('\n');
       const sameFile = file === changed;
-      for (let i = 0; i < lines.length && hits.length < MAX_USAGES_PER_SYMBOL && budget > 0; i++) {
+      for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         if (line.length > 300 || COMMENT.test(line) || !word.test(line) || definedName(line, lang) === symbol) continue;
-        if (sameFile && inView(i + 1)) continue;
+        if (sameFile && inView(i + 1)) {
+          inViewCount++;
+          continue;
+        }
+        total++;
+        if (hits.length >= MAX_USAGES_PER_SYMBOL || budget <= 0) continue;
         if (withContext < CALLERS_WITH_CONTEXT && budget > CALLER_LOOKBACK) {
           const from = Math.max(0, i - CALLER_LOOKBACK);
           const body = lines
@@ -204,7 +211,14 @@ export function relatedContextFor(changed: ScannedFile, repoFiles: ScannedFile[]
         }
       }
     }
-    if (hits.length) sections.push(`\`${symbol}\` is used in:\n${hits.join('\n')}`);
+    if (hits.length) {
+      // Whether the callers shown are all of them: a claim about callers can only be ruled out against all of them.
+      const coverage =
+        total > hits.length
+          ? `…and ${total - hits.length} more call site${total - hits.length === 1 ? '' : 's'} not shown.`
+          : `(all ${total} call site${total === 1 ? '' : 's'} outside the review window shown${inViewCount ? `; ${inViewCount} more inside it` : ''})`;
+      sections.push(`\`${symbol}\` is used in:\n${hits.join('\n')}\n${coverage}`);
+    }
   }
   return sections.length
     ? `Code outside the lines shown above that uses what this file's changes touch, with what each caller does just before the call. Check the change doesn't break these, and check callers' behaviour here before assuming it:\n${sections.join('\n\n')}`

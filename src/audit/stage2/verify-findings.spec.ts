@@ -37,6 +37,8 @@ describe('buildVerifyPrompt', () => {
     expect(prompt).toContain('model.eval() in PyTorch');
     // A claim about how callers behave must be checked against the callers shown.
     expect(prompt).toContain('Does the claim depend on how callers behave');
+    // Rejected only when every call site is shown; otherwise uncertain (kept, without a patch).
+    expect(prompt).toContain('If only some callers are shown, or none, it is "uncertain"');
     expect(prompt).not.toContain('changed (">") lines');
   });
 
