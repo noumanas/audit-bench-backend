@@ -6,7 +6,7 @@ const ENCLOSING_LOOKBACK = 80;
 const MAX_SYMBOLS_PER_FILE = 8;
 const MAX_USAGES_PER_SYMBOL = 4;
 /** The most related-code lines one file's review is shown. */
-const MAX_CONTEXT_LINES = 60;
+const MAX_CONTEXT_LINES = 80;
 
 export type Lang = 'js' | 'py' | 'go' | 'rust' | 'jvm' | 'cs' | 'rb' | 'php';
 
@@ -147,19 +147,31 @@ export function changedSymbols(content: string, ranges: LineRange[], path = 'fil
   return found.slice(0, MAX_SYMBOLS_PER_FILE);
 }
 
+/** Lines shown before a call site, so the reviewer sees what the caller does first (writes, checks). */
+const CALLER_LOOKBACK = 6;
+/** Call sites per symbol shown with that lead-in; further ones are listed as a single line. */
+const CALLERS_WITH_CONTEXT = 2;
+/** Same-file lines this close to a change are already in the review window. */
+const SHOWN_AROUND_CHANGE = 8;
+
 /**
- * Where the changed symbols are used in the rest of the repository (same
- * language only), as numbered snippets for the AI: a PR that changes a
- * function's behaviour or signature can break callers the diff never shows.
- * Text search, so a common name can over-match; definitions and comments
- * are skipped.
+ * Where the changed symbols are used, as numbered snippets for the AI: in
+ * the rest of the repository (same language), and elsewhere in the same file
+ * outside the lines the review already shows. The first call sites come with
+ * the lines just before them, so a claim like "the caller syncs before it
+ * writes" can be checked rather than guessed. A PR that changes a function's
+ * behaviour or signature can break callers the diff never shows. Text search,
+ * so a common name can over-match; definitions and comments are skipped.
  */
 export function relatedContextFor(changed: ScannedFile, repoFiles: ScannedFile[]): string {
   const lang = langOf(changed.path);
   if (!lang || !changed.changedRanges?.length) return '';
   const symbols = changedSymbols(changed.content, changed.changedRanges, changed.path);
   if (!symbols.length) return '';
-  const sameLanguage = repoFiles.filter((f) => f.path !== changed.path && langOf(f.path) === lang);
+  // The changed file first: callers next to the change are the likeliest to matter.
+  const candidates = [changed, ...repoFiles.filter((f) => f.path !== changed.path && langOf(f.path) === lang)];
+  const inView = (n: number) =>
+    changed.changedRanges!.some((r) => n >= r.start - SHOWN_AROUND_CHANGE && n <= r.end + SHOWN_AROUND_CHANGE);
 
   const sections: string[] = [];
   let budget = MAX_CONTEXT_LINES;
@@ -167,21 +179,35 @@ export function relatedContextFor(changed: ScannedFile, repoFiles: ScannedFile[]
     if (budget <= 0) break;
     const word = new RegExp(`(^|[^\\w$])${symbol.replace(/[$?!]/g, '\\$&')}(?![\\w$])`);
     const hits: string[] = [];
-    for (const file of sameLanguage) {
+    let withContext = 0;
+    for (const file of candidates) {
       if (hits.length >= MAX_USAGES_PER_SYMBOL || budget <= 0) break;
       if (!file.content.includes(symbol)) continue;
       const lines = file.content.split('\n');
+      const sameFile = file === changed;
       for (let i = 0; i < lines.length && hits.length < MAX_USAGES_PER_SYMBOL && budget > 0; i++) {
         const line = lines[i];
         if (line.length > 300 || COMMENT.test(line) || !word.test(line) || definedName(line, lang) === symbol) continue;
-        hits.push(`${file.path}:${i + 1} | ${line.trim()}`);
-        budget--;
+        if (sameFile && inView(i + 1)) continue;
+        if (withContext < CALLERS_WITH_CONTEXT && budget > CALLER_LOOKBACK) {
+          const from = Math.max(0, i - CALLER_LOOKBACK);
+          const body = lines
+            .slice(from, i + 1)
+            .map((l, k) => `  ${from + k + 1} | ${l.slice(0, 200)}`)
+            .join('\n');
+          hits.push(`${sameFile ? 'this file' : file.path}, lines ${from + 1}-${i + 1}:\n${body}`);
+          budget -= i - from + 1;
+          withContext++;
+        } else {
+          hits.push(`${sameFile ? 'this file' : file.path}:${i + 1} | ${line.trim()}`);
+          budget--;
+        }
       }
     }
     if (hits.length) sections.push(`\`${symbol}\` is used in:\n${hits.join('\n')}`);
   }
   return sections.length
-    ? `Unchanged code elsewhere in the repository that uses what this file's changes touch (check the change doesn't break these):\n${sections.join('\n\n')}`
+    ? `Code outside the lines shown above that uses what this file's changes touch, with what each caller does just before the call. Check the change doesn't break these, and check callers' behaviour here before assuming it:\n${sections.join('\n\n')}`
     : '';
 }
 

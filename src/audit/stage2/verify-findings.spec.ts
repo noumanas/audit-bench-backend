@@ -35,6 +35,8 @@ describe('buildVerifyPrompt', () => {
     expect(prompt).toContain('50 | line50()');
     expect(prompt).not.toContain('| line9()');
     expect(prompt).toContain('model.eval() in PyTorch');
+    // A claim about how callers behave must be checked against the callers shown.
+    expect(prompt).toContain('Does the claim depend on how callers behave');
     expect(prompt).not.toContain('changed (">") lines');
   });
 

@@ -107,7 +107,9 @@ function agentPrompt(f: PrFeedbackFinding): string {
     `In ${f.path}${where}: ${f.title}.`,
     f.description,
     f.suggestedFix ? `Suggested fix: ${f.suggestedFix}` : null,
-    'Verify this against the current code first, and only change it if it still applies. Keep the change minimal.',
+    f.verification === 'uncertain'
+      ? 'This was NOT confirmed: first check the callers and the surrounding code to see whether the problem is real, and change nothing if it is not.'
+      : 'Verify this against the current code first, and only change it if it still applies. Keep the change minimal.',
   ]
     .filter(Boolean)
     .join(' ')
@@ -176,8 +178,12 @@ export function inlineCommentBody(
   if (f.suggestedFix) lines.push('', `**Suggested fix:** ${f.suggestedFix}`);
   // A GitHub suggestion replaces exactly the commented lines, so it's only
   // offered when the comment covers precisely the lines the fix rewrites.
+  // A finding the second check couldn't confirm gets no patch to apply: a one-click
+  // fix for a problem that may not exist can introduce the bug it claims to fix.
+  const unconfirmed = f.verification === 'uncertain';
   const suggestion =
     !opts.plain &&
+    !unconfirmed &&
     f.replacement != null &&
     f.line != null &&
     opts.at?.start === f.line &&
@@ -186,6 +192,8 @@ export function inlineCommentBody(
     !f.replacement.includes('```');
   if (suggestion) {
     lines.push('', '**Suggested change** (commit it with one click):', '```suggestion', f.replacement!.replace(/\n$/, ''), '```');
+  } else if (unconfirmed && (f.replacement != null || f.examplePatch?.trim())) {
+    lines.push('', '_No code change is suggested until this is confirmed._');
   } else if (f.examplePatch?.trim()) {
     // A longer fence than any run of backticks inside the patch keeps it from closing early.
     const longest = Math.max(2, ...(f.examplePatch.match(/`+/g) ?? []).map((m) => m.length));
