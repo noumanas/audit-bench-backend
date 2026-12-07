@@ -43,6 +43,18 @@ function mockTool(
   };
 }
 
+/** A tool that always throws, to model an infra failure (e.g. no Docker). */
+function failingTool(message: string): AttackTool {
+  return {
+    name: "mock",
+    description: "test tool",
+    argsSchema: z.object({}).passthrough(),
+    run(): Promise<ToolResult> {
+      return Promise.reject(new Error(message));
+    },
+  };
+}
+
 const finding = (over: Partial<ToolFinding> = {}): ToolFinding => ({
   tool: "mock",
   title: "Something",
@@ -171,6 +183,37 @@ describe("AttackAgentService.runScan", () => {
     expect(
       (llm as unknown as { completeStructured: jest.Mock }).completeStructured,
     ).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not crash the whole scan when a tool fails; reports scanner_failed", async () => {
+    // e.g. Docker missing on the host: the tool throws every time it's picked.
+    const llm = fakeLlm([useTool, useTool]);
+    const report = await new AttackAgentService(
+      llm,
+      [failingTool("Docker is not available on this server")],
+      resolver,
+    ).runScan(input);
+    expect(report.scannersRun).toBe(0);
+    expect(report.stoppedBecause).toBe("scanner_failed");
+    expect(report.summary).toContain("Docker is not available");
+  });
+
+  it("recovers when one tool fails but the planner then picks a working one", async () => {
+    const working = mockTool([finding()]);
+    const llm = fakeLlm([useTool, useTool, finish, triage(true)]);
+    const agent = new AttackAgentService(llm, [working], resolver);
+    let first = true;
+    const original = working.run.bind(working);
+    working.run = async (a, c) => {
+      if (first) {
+        first = false;
+        throw new Error("transient failure");
+      }
+      return original(a, c);
+    };
+    const report = await agent.runScan(input);
+    expect(report.scannersRun).toBe(1);
+    expect(report.stoppedBecause).toBe("agent_finished");
   });
 
   it("runs the scan when a declining planner picks a tool after the firm re-prompt", async () => {

@@ -57,11 +57,16 @@ export interface ScanReport {
   requestsMade: number;
   /**
    * Why the loop ended: the agent finished, a limit stopped it, the kill switch
-   * fired, or the planning model declined to run any tool (a provider safety
-   * refusal — reported honestly, never as a clean pass).
+   * fired, the planning model declined to run any tool (a provider safety
+   * refusal), or the scanner tools themselves could not run (e.g. Docker is not
+   * available on the host). All reported honestly, never as a clean pass.
    */
   stoppedBecause:
-    "agent_finished" | "budget_exceeded" | "killed" | "planner_declined";
+    | "agent_finished"
+    | "budget_exceeded"
+    | "killed"
+    | "planner_declined"
+    | "scanner_failed";
   summary: string;
   candidateCount: number;
   /** How many scanner tool runs actually completed — 0 means the target was never tested. */

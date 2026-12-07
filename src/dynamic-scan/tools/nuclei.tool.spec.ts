@@ -103,6 +103,15 @@ describe('defaultDockerRunner', () => {
     await expect(defaultDockerRunner(['run'], 100)).resolves.toMatchObject({ stdout: expect.stringContaining('template-id') });
     execFile.mockRestore();
   });
+
+  it('gives a clear message when docker is not installed (ENOENT), not "spawn docker ENOENT"', async () => {
+    const execFile = jest.spyOn(cp, 'execFile').mockImplementation(((_c: string, _a: string[], _o: unknown, cb: any) => {
+      cb(Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }), '', '');
+      return {} as never;
+    }) as never);
+    await expect(defaultDockerRunner(['run'], 100)).rejects.toThrow(/Docker is not available/);
+    execFile.mockRestore();
+  });
 });
 
 describe('NucleiTool DI', () => {

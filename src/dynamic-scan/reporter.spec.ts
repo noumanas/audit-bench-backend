@@ -154,6 +154,20 @@ describe("buildScanComment", () => {
     expect(comment).not.toContain("no exploitable issues");
   });
 
+  it('explains a scanner_failed (e.g. no Docker) run instead of a clean "no issues"', () => {
+    const comment = buildScanComment(
+      report({
+        stoppedBecause: "scanner_failed",
+        scannersRun: 0,
+        findings: [],
+        summary: "No scanner could run. Last error: Docker is not available.",
+      }),
+      [],
+    );
+    expect(comment).toContain("could not run its scanner");
+    expect(comment).not.toContain("no exploitable issues");
+  });
+
   it("notes when a scan did not finish", () => {
     const comment = buildScanComment(
       report({ stoppedBecause: "killed", findings: [] }),

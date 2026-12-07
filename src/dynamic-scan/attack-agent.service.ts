@@ -95,6 +95,7 @@ export class AttackAgentService {
     let scannersRun = 0;
     let summary = "";
     let insisted = false; // whether we've already re-prompted a planner that declined
+    let toolFailures = 0; // consecutive tool-run failures (e.g. no Docker on the host)
 
     emit({
       level: "info",
@@ -189,7 +190,36 @@ export class AttackAgentService {
           tool: tool.name,
           message: `Running ${tool.name}`,
         });
-        const result = await tool.run(parsedArgs.data, ctx);
+        let result: Awaited<ReturnType<typeof tool.run>>;
+        try {
+          result = await tool.run(parsedArgs.data, ctx);
+        } catch (toolErr) {
+          // A limit/abort is handled by the outer loop, not as a tool failure.
+          if (toolErr instanceof BudgetExceededError) throw toolErr;
+          // A tool failure (e.g. Docker missing, image pull failed, scope error)
+          // is not fatal to the scan: feed it back so the planner can try another
+          // tool or finish, rather than crashing the whole run. But a setup
+          // problem recurs every step, so stop after a couple and report honestly.
+          toolFailures += 1;
+          const msg = (toolErr as Error).message;
+          lastToolOutput = `${tool.name} could not run: ${msg}`;
+          emit({ level: "error", tool: tool.name, message: lastToolOutput });
+          history.push({
+            tool: tool.name,
+            summary: `failed: ${msg}`,
+            findingCount: 0,
+          });
+          this.logger.warn(
+            `[${target.baseUrl}] Tool ${tool.name} failed: ${msg}`,
+          );
+          if (toolFailures >= 2 && scannersRun === 0) {
+            stoppedBecause = "scanner_failed";
+            summary = `No scanner could run against ${target.baseUrl}. Last error: ${msg}`;
+            break;
+          }
+          continue;
+        }
+        toolFailures = 0;
         scannersRun += 1;
         budget.addRequests(result.requestsMade);
         candidates.push(...result.findings);
