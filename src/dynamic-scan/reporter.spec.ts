@@ -11,6 +11,7 @@ const report = (over: Partial<ScanReport> = {}): ScanReport => ({
   stoppedBecause: 'agent_finished',
   summary: 's',
   candidateCount: 4,
+  scannersRun: 1,
   findings: [],
   triageIncomplete: false,
   inputTokens: 1,
@@ -63,6 +64,9 @@ describe('scanCheckConclusion', () => {
   });
   it('is neutral when triage was incomplete even with no findings', () => {
     expect(scanCheckConclusion(report({ triageIncomplete: true }), [])).toBe('neutral');
+  });
+  it('never passes a scan where no scanner ran', () => {
+    expect(scanCheckConclusion(report({ scannersRun: 0 }), [])).toBe('neutral');
   });
 });
 

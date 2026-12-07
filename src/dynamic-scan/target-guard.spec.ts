@@ -31,6 +31,19 @@ describe('isDisallowedIp', () => {
       expect(isDisallowedIp(ip)).toBe(false);
     }
   });
+
+  it('catches hex-form IPv4-mapped internal addresses, not just dotted ones', () => {
+    for (const ip of [
+      '::ffff:7f00:1', // 127.0.0.1 in hex
+      '::ffff:a9fe:a9fe', // 169.254.169.254 (metadata) in hex
+      '::ffff:0a00:0001', // 10.0.0.1 in hex
+      '0:0:0:0:0:ffff:c0a8:0001', // 192.168.0.1, uncompressed
+    ]) {
+      expect(isDisallowedIp(ip)).toBe(true);
+    }
+    // A mapped *public* address is still allowed.
+    expect(isDisallowedIp('::ffff:5db8:d822')).toBe(false); // 93.184.216.34
+  });
 });
 
 describe('pinTarget', () => {

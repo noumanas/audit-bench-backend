@@ -53,6 +53,8 @@ export interface ScanReport {
   stoppedBecause: 'agent_finished' | 'budget_exceeded' | 'killed';
   summary: string;
   candidateCount: number;
+  /** How many scanner tool runs actually completed — 0 means the target was never tested. */
+  scannersRun: number;
   findings: ConfirmedFinding[];
   /** True when triage couldn't cover every candidate (deadline, limit or errors). */
   triageIncomplete: boolean;

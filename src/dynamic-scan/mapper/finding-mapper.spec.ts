@@ -24,6 +24,13 @@ describe('mapFindings', () => {
     expect(describeLocation(mapped)).toContain('changed in this PR');
   });
 
+  it('counts a change inside the handler body, not only on the decorator line', () => {
+    // Route decorator is on line 3; the change is on line 4 (the handler body).
+    const changed: ChangedFile[] = [{ path: 'src/orders.controller.ts', ranges: [{ start: 4, end: 4 }] }];
+    const [mapped] = mapFindings([{ url: '/api/orders/42', method: 'GET' }], files, changed);
+    expect(mapped.introducedByPr).toBe(true);
+  });
+
   it('separates "file touched" from "handler line changed"', () => {
     const changed: ChangedFile[] = [{ path: 'src/orders.controller.ts', ranges: [{ start: 50, end: 60 }] }];
     const [mapped] = mapFindings([{ url: '/api/orders/42', method: 'GET' }], files, changed);

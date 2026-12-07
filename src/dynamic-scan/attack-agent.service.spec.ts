@@ -109,6 +109,12 @@ describe('AttackAgentService.runScan', () => {
     expect(tool.calls).toHaveLength(0); // the real tool was never run
   });
 
+  it('reports scannersRun=0 when the model finishes without running a scanner', async () => {
+    const llm = fakeLlm([finish]); // done on the first action, no tool
+    const report = await new AttackAgentService(llm, [mockTool([])], resolver).runScan(input);
+    expect(report.scannersRun).toBe(0);
+  });
+
   it('honours the kill switch before any tool runs', async () => {
     const llm = fakeLlm([]);
     const tool = mockTool([finding()]);

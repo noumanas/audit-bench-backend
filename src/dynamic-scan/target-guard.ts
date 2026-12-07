@@ -79,17 +79,56 @@ function ipv4Disallowed(ip: string): boolean {
   );
 }
 
+/**
+ * Expand an IPv6 string to its 16 bytes, so the checks below judge the address
+ * itself, not its spelling. Handles `::` compression and an embedded dotted
+ * IPv4 tail; returns null for anything malformed (refused by the caller). This
+ * is what stops hex-form IPv4-mapped addresses (e.g. ::ffff:7f00:1 for
+ * 127.0.0.1) from slipping past the string-shape check they used to.
+ */
+export function ipv6ToBytes(ip: string): number[] | null {
+  let s = ip.toLowerCase().split('%')[0];
+  // Fold an embedded dotted IPv4 (::ffff:127.0.0.1) into two hextets.
+  const v4 = /(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (v4) {
+    const n = ipv4ToInt(v4[2]);
+    if (n === null) return null;
+    s = `${v4[1]}${((n >>> 16) & 0xffff).toString(16)}:${(n & 0xffff).toString(16)}`;
+  }
+  if (!s.includes(':')) return null;
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const groups = (part: string) => (part ? part.split(':') : []);
+  const head = groups(halves[0]);
+  const tail = halves.length === 2 ? groups(halves[1]) : null;
+  const all = tail === null ? head : [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail];
+  if (all.length !== 8) return null;
+  const bytes: number[] = [];
+  for (const g of all) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    const v = parseInt(g, 16);
+    bytes.push((v >> 8) & 255, v & 255);
+  }
+  return bytes;
+}
+
 function ipv6Disallowed(ip: string): boolean {
-  const lower = ip.toLowerCase().split('%')[0]; // drop any zone id
-  if (lower === '::1' || lower === '::') return true; // loopback / unspecified
-  // IPv4-mapped (::ffff:a.b.c.d) — judge by the embedded IPv4.
-  const mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(lower);
-  if (mapped) return ipv4Disallowed(mapped[1]);
-  const firstHextet = parseInt(lower.split(':')[0] || '0', 16);
-  if (Number.isNaN(firstHextet)) return true;
-  if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
-  if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-  if ((firstHextet & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  const b = ipv6ToBytes(ip);
+  if (!b) return true; // unparseable: refuse rather than risk it
+  const first10Zero = b.slice(0, 10).every((x) => x === 0);
+  // ::ffff:0:0/96 IPv4-mapped — judge by the embedded IPv4.
+  if (first10Zero && b[10] === 0xff && b[11] === 0xff) return ipv4Disallowed(b.slice(12).join('.'));
+  // ::/96 — unspecified, loopback (::1) and (deprecated) IPv4-compatible.
+  if (first10Zero && b[10] === 0 && b[11] === 0) {
+    const v4 = b.slice(12);
+    if (v4.every((x) => x === 0)) return true; // ::
+    if (v4[0] === 0 && v4[1] === 0 && v4[2] === 0 && v4[3] === 1) return true; // ::1
+    return ipv4Disallowed(v4.join('.'));
+  }
+  const first = (b[0] << 8) | b[1];
+  if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
+  if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
   return false;
 }
 

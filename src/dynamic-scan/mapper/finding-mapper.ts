@@ -60,8 +60,10 @@ export function mapFindings<T extends MappableFinding>(
     }
     const ranges = changedByPath.get(normalizePath(route.file));
     const inChangedFile = ranges !== undefined;
-    // overlapsAny returns true for empty ranges, so guard on inChangedFile first.
-    const introducedByPr = inChangedFile && overlapsAny(route.line, route.line, ranges);
+    // Compare the whole handler region, not just the registration/decorator line,
+    // so a change deeper in an existing handler still counts. overlapsAny returns
+    // true for empty ranges, so guard on inChangedFile first.
+    const introducedByPr = inChangedFile && overlapsAny(route.line, route.lineEnd ?? route.line, ranges);
     return { finding, route, confidence: 'exact', inChangedFile, introducedByPr };
   });
 }

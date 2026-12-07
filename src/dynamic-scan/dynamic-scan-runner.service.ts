@@ -63,31 +63,46 @@ export class DynamicScanRunnerService {
     }
 
     // Cap concurrent and daily scans per workspace so a user can't pile up paid,
-    // overlapping scanners. (count-then-create has a small race, bounded by the
-    // auth rate limit; a DB constraint would make it exact — noted for later.)
+    // overlapping scanners. The count + create run in one serializable
+    // transaction, so parallel starts can't all read the same count and slip
+    // past the cap — Postgres aborts the losing transaction instead.
     const scope = this.scope(actor);
-    const [running, today] = await Promise.all([
-      this.prisma.dynamicScanRun.count({ where: { ...scope, status: 'running' } }),
-      this.prisma.dynamicScanRun.count({ where: { ...scope, createdAt: { gte: new Date(Date.now() - 24 * 3600_000) } } }),
-    ]);
-    if (running >= this.maxConcurrent) {
-      throw new ForbiddenException(`A scan is already running (limit ${this.maxConcurrent}). Wait for it to finish.`);
+    let run: { id: string; status: string };
+    try {
+      run = await this.prisma.$transaction(
+        async (tx) => {
+          const [running, today] = await Promise.all([
+            tx.dynamicScanRun.count({ where: { ...scope, status: 'running' } }),
+            tx.dynamicScanRun.count({ where: { ...scope, createdAt: { gte: new Date(Date.now() - 24 * 3600_000) } } }),
+          ]);
+          if (running >= this.maxConcurrent) {
+            throw new ForbiddenException(`A scan is already running (limit ${this.maxConcurrent}). Wait for it to finish.`);
+          }
+          if (today >= this.maxPerDay) {
+            throw new ForbiddenException(`Daily scan limit reached (${this.maxPerDay}). Try again tomorrow.`);
+          }
+          return tx.dynamicScanRun.create({
+            data: {
+              createdById: actor.id,
+              organizationId: actor.organizationId,
+              targetId: target.id,
+              targetHostname: target.hostname,
+              objective: input.objective,
+              provider: input.provider,
+              status: 'running',
+            },
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (err) {
+      if (err instanceof ForbiddenException) throw err;
+      // A serialization conflict (two starts at once) means the cap was hit; tell the user to retry.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2034') {
+        throw new ForbiddenException('Another scan is starting right now — please try again in a moment.');
+      }
+      throw err;
     }
-    if (today >= this.maxPerDay) {
-      throw new ForbiddenException(`Daily scan limit reached (${this.maxPerDay}). Try again tomorrow.`);
-    }
-
-    const run = await this.prisma.dynamicScanRun.create({
-      data: {
-        createdById: actor.id,
-        organizationId: actor.organizationId,
-        targetId: target.id,
-        targetHostname: target.hostname,
-        objective: input.objective,
-        provider: input.provider,
-        status: 'running',
-      },
-    });
 
     // Fire-and-forget: the HTTP call returns now; the client polls getRun(id).
     void this.processRun(run.id, actor, input).catch((err) =>

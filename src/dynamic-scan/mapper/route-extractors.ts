@@ -18,6 +18,18 @@ export interface SourceFile {
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
 
+/** Receivers that are HTTP clients, not Express apps/routers — their `.get()` is not a route. */
+const HTTP_CLIENT_RECEIVERS = new Set([
+  'axios', 'fetch', 'http', 'https', 'got', 'ky', 'superagent', 'needle', 'phin', 'undici', 'request', 'client', 'instance',
+]);
+
+/** Count the lines a file has, so a last route's region can extend to the end. */
+function lineCount(content: string): number {
+  let n = 1;
+  for (const ch of content) if (ch === '\n') n++;
+  return n;
+}
+
 function lineOf(content: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index && i < content.length; i++) {
@@ -42,9 +54,13 @@ export function extractExpressRoutes(file: SourceFile): RouteEntry[] {
   const re = /\b([A-Za-z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|options|head|all)\s*\(\s*(['"`])([^'"`]+)\3/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(file.content))) {
+    const receiver = m[1];
     const path = m[4];
-    // Route paths start with "/"; this skips HTTP-client calls like axios.get('https://…').
+    // Route paths start with "/"; this skips absolute HTTP-client calls (axios.get('https://…')).
     if (!path.startsWith('/')) continue;
+    // And skip relative client calls (axios.get('/api/x')) by rejecting known client receivers,
+    // so a finding maps to the server handler, not a client call that happens to share the path.
+    if (HTTP_CLIENT_RECEIVERS.has(receiver)) continue;
     const verb = m[2].toLowerCase();
     routes.push({
       method: verb === 'all' ? 'ANY' : verb.toUpperCase(),
@@ -101,9 +117,10 @@ export function extractNestRoutes(file: SourceFile): RouteEntry[] {
 /** Next.js routes from the file path: app-router route.ts/page, and pages/api. */
 export function extractNextRoutes(file: SourceFile): RouteEntry[] {
   const norm = file.path.replace(/\\/g, '/');
-  const appMatch = /(?:^|\/)app\/(.*)\/(route|page)\.(t|j)sx?$/.exec(norm);
+  // The folder portion is optional, so a root app/route.ts or app/page.tsx maps to "/".
+  const appMatch = /(?:^|\/)app\/(?:(.*)\/)?(route|page)\.(t|j)sx?$/.exec(norm);
   if (appMatch) {
-    const pattern = nextPatternFromSegments(appMatch[1].split('/'));
+    const pattern = nextPatternFromSegments((appMatch[1] ?? '').split('/'));
     if (appMatch[2] === 'route') {
       // One entry per exported HTTP method handler.
       const entries: RouteEntry[] = [];
@@ -139,10 +156,25 @@ export function extractRoutes(files: SourceFile[]): RouteEntry[] {
       routes.push(...next);
       continue;
     }
-    routes.push(...extractNestRoutes(file));
-    routes.push(...extractExpressRoutes(file));
+    const inFile = [...extractNestRoutes(file), ...extractExpressRoutes(file)];
+    withHandlerRanges(inFile, lineCount(file.content));
+    routes.push(...inFile);
   }
   return routes;
+}
+
+/**
+ * Estimate each route's handler region: from its registration line to just
+ * before the next route in the file (or end of file). A PR that changes code
+ * inside an existing handler — not just its decorator line — then counts as
+ * "introduced by this PR".
+ */
+function withHandlerRanges(routes: RouteEntry[], lastLine: number): void {
+  const sorted = [...routes].sort((a, b) => a.line - b.line);
+  for (let i = 0; i < sorted.length; i++) {
+    sorted[i].lineEnd = (sorted[i + 1]?.line ?? lastLine + 1) - 1;
+    if (sorted[i].lineEnd! < sorted[i].line) sorted[i].lineEnd = sorted[i].line;
+  }
 }
 
 /** Express path params/catch-alls → the matcher's `:param` / `*` form. */

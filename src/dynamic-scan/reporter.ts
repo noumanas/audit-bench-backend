@@ -40,6 +40,8 @@ const isConfirmed = (m: MappedFinding<ConfirmedFinding>) => m.finding.triaged !=
  * scan passes.
  */
 export function scanCheckConclusion(report: ScanReport, mapped: MappedFinding<ConfirmedFinding>[]): CheckConclusion {
+  // Never report "clean" if nothing actually scanned the target.
+  if (report.scannersRun === 0) return 'neutral';
   if (mapped.some((m) => isConfirmed(m) && m.finding.severity === 'critical')) return 'failure';
   const incomplete = report.triageIncomplete || report.stoppedBecause !== 'agent_finished';
   if (mapped.length > 0 || incomplete) return 'neutral';
@@ -92,9 +94,11 @@ export function buildScanComment(report: ScanReport, mapped: MappedFinding<Confi
 
   if (confirmed.length === 0) {
     lines.push(
-      report.stoppedBecause === 'agent_finished' && !report.triageIncomplete
-        ? `Attacked \`${report.target}\` and found **no exploitable issues** in scope. ✅`
-        : `The scan of \`${report.target}\` **${report.stoppedBecause.replace(/_/g, ' ')}** before finishing; nothing confirmed so far.`,
+      report.scannersRun === 0
+        ? `No scanner ran against \`${report.target}\`, so nothing was tested. Re-run the scan.`
+        : report.stoppedBecause === 'agent_finished' && !report.triageIncomplete
+          ? `Attacked \`${report.target}\` and found **no exploitable issues** in scope. ✅`
+          : `The scan of \`${report.target}\` **${report.stoppedBecause.replace(/_/g, ' ')}** before finishing; nothing confirmed so far.`,
     );
   } else {
     const prIntroduced = confirmed.filter((m) => m.introducedByPr).length;

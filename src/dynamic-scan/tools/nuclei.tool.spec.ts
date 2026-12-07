@@ -67,6 +67,21 @@ describe('parseNucleiJsonl', () => {
     const [f] = parseNucleiJsonl(JSON.stringify({ 'template-id': 't', info: { severity: 'low' }, type: 'http' }));
     expect(f.method).toBeUndefined();
   });
+
+  it('redacts credentials from captured request/response before they reach evidence', () => {
+    const [f] = parseNucleiJsonl(
+      JSON.stringify({
+        'template-id': 't',
+        info: { severity: 'high' },
+        request: 'GET /a HTTP/1.1\nAuthorization: Bearer abcdef123456TOKEN\nCookie: session=supersecretvalue',
+        response: 'HTTP/1.1 200\nSet-Cookie: sid=TOPSECRETSESSIONID; HttpOnly',
+      }),
+    );
+    expect(f.evidence).not.toContain('supersecretvalue');
+    expect(f.evidence).not.toContain('TOPSECRETSESSIONID');
+    expect(f.evidence).not.toContain('abcdef123456TOKEN');
+    expect(f.evidence).toContain('[redacted]');
+  });
 });
 
 describe('defaultDockerRunner', () => {
@@ -100,7 +115,7 @@ describe('NucleiTool DI', () => {
 describe('NucleiTool.run', () => {
   const OLD_ENV = process.env;
   beforeEach(() => {
-    process.env = { ...OLD_ENV, DYNAMIC_SCAN_ENABLED: 'true' };
+    process.env = { ...OLD_ENV, DYNAMIC_SCAN_ENABLED: 'true', DYNAMIC_SCAN_ALLOW_DEFAULT_NETWORK: 'true' };
   });
   afterEach(() => {
     process.env = OLD_ENV;
@@ -128,6 +143,25 @@ describe('NucleiTool.run', () => {
     expect(argv).toContain('https://staging.acme.io/');
     expect(argv.join(' ')).toContain('-tags sqli');
     expect(argv.join(' ')).toContain('-severity high,critical');
+    expect(argv).toContain('-disable-redirects'); // no following Location off-target
+  });
+
+  it('refuses the default Docker network unless explicitly allowed', async () => {
+    delete process.env.DYNAMIC_SCAN_ALLOW_DEFAULT_NETWORK; // and no DYNAMIC_SCAN_DOCKER_NETWORK
+    const runner = jest.fn();
+    await expect(
+      new NucleiTool(runner as unknown as DockerRunner).run({ tags: [], severities: [], paths: [] }, context()),
+    ).rejects.toThrow(/egress-restricted network/);
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('uses --network when an egress-restricted network is configured', async () => {
+    delete process.env.DYNAMIC_SCAN_ALLOW_DEFAULT_NETWORK;
+    process.env.DYNAMIC_SCAN_DOCKER_NETWORK = 'scan-egress';
+    const runner = jest.fn<ReturnType<DockerRunner>, Parameters<DockerRunner>>().mockResolvedValue({ stdout: '', stderr: '' });
+    await new NucleiTool(runner).run({ tags: [], severities: [], paths: [] }, context());
+    const argv = runner.mock.calls[0][0];
+    expect(argv.slice(argv.indexOf('--network'), argv.indexOf('--network') + 2)).toEqual(['--network', 'scan-egress']);
   });
 
   it('refuses paths outside the target allowlist', async () => {

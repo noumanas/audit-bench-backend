@@ -29,6 +29,9 @@ This folder (`src/dynamic-scan`) holds: the ownership-verification gate, the age
 
 - **No private targets.** `pinTarget` refuses a host that resolves to anything internal, even alongside a public IP, and pins the public IP for the whole scan.
 - **Rebinding-proof.** The scan container maps the hostname to the pinned IP (`--add-host`), so the tool's own DNS lookups can't be re-pointed mid-scan.
+- **Egress-restricted.** Redirects are disabled (`-disable-redirects`) so a `Location:` to an internal IP can't be followed, and the container must run on an egress-restricted network (`DYNAMIC_SCAN_DOCKER_NETWORK`) — it refuses the default bridge, which could reach the host and the cloud metadata endpoint. A host/path-enforcing egress proxy is the stronger follow-up.
+- **Secrets redacted.** Captured request/response evidence is masked (cookies, auth headers, tokens) before it reaches the triage model or a stored finding.
+- **Nothing passes untested.** A scan that ran no scanner is reported neutral, never a clean pass; only a triaged, confirmed critical fails the merge check.
 - **Untrusted output.** Tool output and app responses are fenced and labelled as data in the prompt, never spliced into the agent's rules.
 - **Bounded.** Steps, requests and wall-clock are capped; a kill switch aborts within one step.
 - **Dark by default.** Nothing touches the network unless `DYNAMIC_SCAN_ENABLED=true`.

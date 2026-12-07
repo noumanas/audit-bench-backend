@@ -9,8 +9,10 @@ const actor: RequestUser = { id: 'u1', email: 'a@x.io', role: 'user', organizati
 function fakePrisma() {
   const rows: any[] = [];
   let seq = 0;
-  return {
+  const db: any = {
     rows,
+    // Runs the callback with the same fake (admission uses a serializable transaction).
+    $transaction: (fn: any) => fn(db),
     dynamicScanRun: {
       create: async ({ data }: any) => {
         const row = { id: `r${++seq}`, createdAt: new Date(), ...data };
@@ -32,6 +34,7 @@ function fakePrisma() {
         }).length,
     },
   };
+  return db;
 }
 
 const orchestrated = {
@@ -43,6 +46,7 @@ const orchestrated = {
     stoppedBecause: 'agent_finished' as const,
     summary: 'done',
     candidateCount: 2,
+    scannersRun: 1,
     findings: [],
     triageIncomplete: false,
     inputTokens: 9,

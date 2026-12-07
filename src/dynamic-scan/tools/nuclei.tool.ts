@@ -49,6 +49,22 @@ export const defaultDockerRunner: DockerRunner = (argv, timeoutMs) =>
 const SEVERITIES = new Set(['info', 'low', 'medium', 'high', 'critical']);
 const HTTP_VERBS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']);
 
+/**
+ * Redact credentials from captured request/response text before it reaches the
+ * triage model or a stored finding. Masks sensitive headers and common secret
+ * shapes while leaving enough around them to show what the issue was.
+ */
+export function redactSecrets(text: string): string {
+  return text
+    .replace(/((?:set-cookie|cookie|authorization|proxy-authorization|x-api-key|api-key)\s*:\s*)([^\r\n]+)/gi, '$1[redacted]')
+    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
+    .replace(/\b(AKIA|ASIA)[A-Z0-9]{16}\b/g, '[redacted-aws-key]')
+    .replace(/\beyJ[A-Za-z0-9._-]{20,}\b/g, '[redacted-jwt]') // JWTs
+    .replace(/\b(sk|rk|pk|ghp|gho|xox[baprs])[-_][A-Za-z0-9]{16,}\b/g, '[redacted-token]')
+    // High-entropy tokens (long mixed-case+digit strings) in bodies/query values.
+    .replace(/\b(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{32,}\b/g, '[redacted]');
+}
+
 /** The HTTP method from a raw request's start line ("POST /x HTTP/1.1"), or undefined. */
 function methodFromRequest(request: string | undefined): string | undefined {
   const verb = request?.trimStart().split(/\s+/, 1)[0]?.toUpperCase();
@@ -86,12 +102,24 @@ export class NucleiTool implements AttackTool<NucleiArgs> {
     const rateLimit = Number(process.env.DYNAMIC_SCAN_RATE_LIMIT) || 50;
     const perRunTimeoutMs = Number(process.env.DYNAMIC_SCAN_TIMEOUT_MS) || 5 * 60_000;
 
-    const dockerArgs = ['run', '--rm', '--add-host', `${ctx.target.hostname}:${ctx.target.ip}`];
-    if (process.env.DYNAMIC_SCAN_DOCKER_NETWORK) {
-      dockerArgs.push('--network', process.env.DYNAMIC_SCAN_DOCKER_NETWORK);
+    // Egress control. `--add-host` pins the hostname, but a redirect to a literal
+    // internal IP (169.254.169.254, 127.0.0.1) would bypass it — so redirects are
+    // disabled outright, and the container must run on an egress-restricted
+    // network rather than Docker's default bridge (which can reach the host and
+    // the cloud metadata endpoint). Without one, refuse rather than scan blind.
+    const network = process.env.DYNAMIC_SCAN_DOCKER_NETWORK;
+    if (!network && process.env.DYNAMIC_SCAN_ALLOW_DEFAULT_NETWORK !== 'true') {
+      throw new Error(
+        'Refusing to scan on the default Docker network: set DYNAMIC_SCAN_DOCKER_NETWORK to an egress-restricted network ' +
+          '(or DYNAMIC_SCAN_ALLOW_DEFAULT_NETWORK=true to override, e.g. in local testing).',
+      );
     }
-    // -irr includes the matched request/response in the JSONL, so findings carry real proof.
-    dockerArgs.push(image, '-jsonl', '-irr', '-silent', '-disable-update-check', '-rate-limit', String(rateLimit));
+
+    const dockerArgs = ['run', '--rm', '--add-host', `${ctx.target.hostname}:${ctx.target.ip}`];
+    if (network) dockerArgs.push('--network', network);
+    // -irr carries the matched request/response (redacted on the way out, see the
+    // parser); -disable-redirects stops Nuclei following Location off the target.
+    dockerArgs.push(image, '-jsonl', '-irr', '-disable-redirects', '-silent', '-disable-update-check', '-rate-limit', String(rateLimit));
     for (const url of urls) dockerArgs.push('-u', url);
     if (args.tags.length) dockerArgs.push('-tags', args.tags.join(','));
     if (args.severities.length) dockerArgs.push('-severity', args.severities.join(','));
@@ -126,15 +154,17 @@ export function parseNucleiJsonl(stdout: string): ToolFinding[] {
     const info = row.info ?? {};
     const severity = SEVERITIES.has(info.severity) ? info.severity : 'info';
     const url: string | undefined = row['matched-at'] || row.matched_at || row.host;
-    const request: string | undefined = row.request;
-    const response: string | undefined = row.response;
+    // Redact first, then bound — truncation alone wouldn't hide a secret near the start.
+    const request: string | undefined = row.request ? redactSecrets(String(row.request)) : undefined;
+    const response: string | undefined = row.response ? redactSecrets(String(row.response)) : undefined;
     const extracted: string[] | undefined = row['extracted-results'] || row.extracted_results;
+    const extractedText = extracted?.length ? redactSecrets(extracted.join(', ')) : '';
     const evidenceParts = [
       `template: ${row['template-id'] || row.templateID || 'unknown'}`,
       info.name ? `name: ${info.name}` : '',
       row['matcher-name'] ? `matcher: ${row['matcher-name']}` : '',
       url ? `at: ${url}` : '',
-      extracted?.length ? `extracted: ${extracted.join(', ').slice(0, 300)}` : '',
+      extractedText ? `extracted: ${extractedText.slice(0, 300)}` : '',
       request ? `\n--- request ---\n${request.slice(0, 800)}` : '',
       response ? `\n--- response ---\n${response.slice(0, 800)}` : '',
     ].filter(Boolean);

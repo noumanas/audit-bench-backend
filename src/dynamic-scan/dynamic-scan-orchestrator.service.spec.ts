@@ -24,6 +24,7 @@ const report: ScanReport = {
   stoppedBecause: 'agent_finished',
   summary: 'done',
   candidateCount: 3,
+  scannersRun: 1,
   findings: [finding],
   triageIncomplete: false,
   inputTokens: 10,

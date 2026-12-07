@@ -66,6 +66,7 @@ export class AttackAgentService {
     let usage: TokenUsage = ZERO_USAGE;
     let lastToolOutput: string | undefined;
     let stoppedBecause: ScanReport['stoppedBecause'] = 'agent_finished';
+    let scannersRun = 0;
     let summary = '';
 
     emit({ level: 'info', message: `Scan armed against ${target.baseUrl} (pinned ${target.ip})` });
@@ -121,6 +122,7 @@ export class AttackAgentService {
         }
         emit({ level: 'info', tool: tool.name, message: `Running ${tool.name}` });
         const result = await tool.run(parsedArgs.data, ctx);
+        scannersRun += 1;
         budget.addRequests(result.requestsMade);
         candidates.push(...result.findings);
         for (const f of result.findings) {
@@ -151,6 +153,7 @@ export class AttackAgentService {
       stoppedBecause,
       summary: summary || summariseFindings(findings),
       candidateCount: candidates.length,
+      scannersRun,
       findings,
       triageIncomplete: incomplete,
       inputTokens: usage.inputTokens,

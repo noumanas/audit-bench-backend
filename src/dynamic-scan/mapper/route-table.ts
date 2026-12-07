@@ -17,6 +17,8 @@ export interface RouteEntry {
   file: string;
   /** 1-based line of the registration/handler. */
   line: number;
+  /** Last line of the handler's region (best effort), so a PR edit inside the body still counts. */
+  lineEnd?: number;
   framework: RouteFramework;
   /** Handler name where we can tell, e.g. a Nest controller method. */
   handler?: string;

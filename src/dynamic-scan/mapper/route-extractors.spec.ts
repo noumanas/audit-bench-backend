@@ -21,6 +21,12 @@ describe('extractExpressRoutes', () => {
     expect(routes[1]).toMatchObject({ method: 'POST', pattern: '/orders', line: 3 });
     expect(routes[2]).toMatchObject({ method: 'ANY', pattern: '/health', line: 4 });
   });
+
+  it('skips relative HTTP-client calls, not just absolute ones', () => {
+    const routes = extractExpressRoutes({ path: 'src/client.ts', content: "axios.get('/api/orders')\nrouter.get('/api/orders', h)" });
+    expect(routes).toHaveLength(1);
+    expect(routes[0]).toMatchObject({ pattern: '/api/orders' });
+  });
 });
 
 describe('extractNestRoutes', () => {
@@ -73,6 +79,17 @@ describe('extractNextRoutes', () => {
     expect(extractNextRoutes({ path: 'app/dashboard/page.tsx', content: 'export default function Page(){}' })[0]).toMatchObject(
       { pattern: '/dashboard', method: 'GET' },
     );
+  });
+
+  it('maps root routes (app/page.tsx, app/route.ts) to "/"', () => {
+    expect(extractNextRoutes({ path: 'app/page.tsx', content: 'export default function P(){}' })[0]).toMatchObject({
+      pattern: '/',
+      method: 'GET',
+    });
+    expect(extractNextRoutes({ path: 'src/app/route.ts', content: 'export function GET(){}' })[0]).toMatchObject({
+      pattern: '/',
+      method: 'GET',
+    });
   });
 
   it('maps optional catch-all [[...slug]] to a wildcard', () => {
