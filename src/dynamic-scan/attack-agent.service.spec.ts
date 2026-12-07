@@ -101,18 +101,30 @@ describe('AttackAgentService.runScan', () => {
     expect(tool.calls).toHaveLength(1);
   });
 
-  it('recovers when the model names a tool that does not exist', async () => {
-    const llm = fakeLlm([{ ...useTool, tool: 'ghost' }, finish]);
-    const tool = mockTool([]);
+  it('recovers when the model names a tool that does not exist, then runs a real one', async () => {
+    const llm = fakeLlm([{ ...useTool, tool: 'ghost' }, useTool, finish, triage(true)]);
+    const tool = mockTool([finding()]);
     const report = await new AttackAgentService(llm, [tool], resolver).runScan(input);
     expect(report.stoppedBecause).toBe('agent_finished');
-    expect(tool.calls).toHaveLength(0); // the real tool was never run
+    expect(tool.calls).toHaveLength(1); // recovered from the bad name and ran the real tool
   });
 
-  it('reports scannersRun=0 when the model finishes without running a scanner', async () => {
-    const llm = fakeLlm([finish]); // done on the first action, no tool
+  it('re-prompts once, then reports planner_declined when the model never runs a scanner', async () => {
+    // A provider safety refusal: the planner "finishes" immediately without a tool.
+    const llm = fakeLlm([finish, { ...finish, summary: 'Sorry, I cannot do that.' }]);
     const report = await new AttackAgentService(llm, [mockTool([])], resolver).runScan(input);
     expect(report.scannersRun).toBe(0);
+    expect(report.stoppedBecause).toBe('planner_declined');
+    expect((llm as unknown as { completeStructured: jest.Mock }).completeStructured).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs the scan when a declining planner picks a tool after the firm re-prompt', async () => {
+    const llm = fakeLlm([finish, useTool, finish, triage(true)]);
+    const tool = mockTool([finding()]);
+    const report = await new AttackAgentService(llm, [tool], resolver).runScan(input);
+    expect(tool.calls).toHaveLength(1);
+    expect(report.scannersRun).toBe(1);
+    expect(report.stoppedBecause).toBe('agent_finished');
   });
 
   it('honours the kill switch before any tool runs', async () => {

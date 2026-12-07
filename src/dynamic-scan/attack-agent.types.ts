@@ -1,5 +1,5 @@
-import { z } from 'zod';
-import { ToolFinding } from './tool-belt';
+import { z } from "zod";
+import { ToolFinding } from "./tool-belt";
 
 /**
  * One agent decision: a short reasoning line, then either a tool to run (with
@@ -16,7 +16,7 @@ export const agentActionSchema = z.object({
   /** True when the agent is done. */
   done: z.boolean().optional().default(false),
   /** Set when done: a short wrap-up of the run. */
-  summary: z.string().optional().default(''),
+  summary: z.string().optional().default(""),
 });
 
 export type AgentAction = z.infer<typeof agentActionSchema>;
@@ -28,7 +28,7 @@ export type AgentAction = z.infer<typeof agentActionSchema>;
  */
 export const triageSchema = z.object({
   confirmed: z.boolean(),
-  severity: z.enum(['critical', 'high', 'medium', 'low', 'info']),
+  severity: z.enum(["critical", "high", "medium", "low", "info"]),
   rationale: z.string().min(1),
 });
 
@@ -49,8 +49,13 @@ export interface ScanReport {
   provider: string;
   steps: number;
   requestsMade: number;
-  /** Why the loop ended: the agent finished, or a limit stopped it. */
-  stoppedBecause: 'agent_finished' | 'budget_exceeded' | 'killed';
+  /**
+   * Why the loop ended: the agent finished, a limit stopped it, the kill switch
+   * fired, or the planning model declined to run any tool (a provider safety
+   * refusal — reported honestly, never as a clean pass).
+   */
+  stoppedBecause:
+    "agent_finished" | "budget_exceeded" | "killed" | "planner_declined";
   summary: string;
   candidateCount: number;
   /** How many scanner tool runs actually completed — 0 means the target was never tested. */
