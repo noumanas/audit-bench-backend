@@ -125,12 +125,14 @@ export function buildScanComment(
     lines.push(
       report.stoppedBecause === "planner_declined"
         ? `The scan of \`${report.target}\` could not start: the planning model declined to run any scanner (a provider safety refusal). Configure an LLM provider/model that allows authorized security testing, then re-run.`
-        : report.scannersRun === 0
-          ? `No scanner ran against \`${report.target}\`, so nothing was tested. Re-run the scan.`
-          : report.stoppedBecause === "agent_finished" &&
-              !report.triageIncomplete
-            ? `Attacked \`${report.target}\` and found **no exploitable issues** in scope. ✅`
-            : `The scan of \`${report.target}\` **${report.stoppedBecause.replace(/_/g, " ")}** before finishing; nothing confirmed so far.`,
+        : report.stoppedBecause === "scanner_failed"
+          ? `The scan of \`${report.target}\` could not run its scanner: ${report.summary} This usually means the host has no Docker — dynamic scans need a worker with Docker, not Cloud Run. See docs/dynamic-scan.md.`
+          : report.scannersRun === 0
+            ? `No scanner ran against \`${report.target}\`, so nothing was tested. Re-run the scan.`
+            : report.stoppedBecause === "agent_finished" &&
+                !report.triageIncomplete
+              ? `Attacked \`${report.target}\` and found **no exploitable issues** in scope. ✅`
+              : `The scan of \`${report.target}\` **${report.stoppedBecause.replace(/_/g, " ")}** before finishing; nothing confirmed so far.`,
     );
   } else {
     const prIntroduced = confirmed.filter((m) => m.introducedByPr).length;
