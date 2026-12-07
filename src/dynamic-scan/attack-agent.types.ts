@@ -1,0 +1,53 @@
+import { z } from 'zod';
+import { ToolFinding } from './tool-belt';
+
+/**
+ * One agent decision: a short reasoning line, then either a tool to run (with
+ * that tool's own arguments) or a decision to finish. `args` is validated
+ * loosely here and then re-parsed against the chosen tool's own schema, so a
+ * tool can't be called with arguments it never declared.
+ */
+export const agentActionSchema = z.object({
+  reasoning: z.string().min(1),
+  /** Name of a tool from the belt, or null to stop. */
+  tool: z.string().nullable().optional().default(null),
+  /** The chosen tool's arguments; shape checked against that tool. */
+  args: z.record(z.string(), z.any()).optional().default({}),
+  /** True when the agent is done. */
+  done: z.boolean().optional().default(false),
+  /** Set when done: a short wrap-up of the run. */
+  summary: z.string().optional().default(''),
+});
+
+export type AgentAction = z.infer<typeof agentActionSchema>;
+
+/**
+ * Triage of a single tool finding: scanners are noisy, so each candidate is
+ * judged against its own evidence before it ever reaches a customer. Only
+ * confirmed findings are reported.
+ */
+export const triageSchema = z.object({
+  confirmed: z.boolean(),
+  severity: z.enum(['critical', 'high', 'medium', 'low', 'info']),
+  rationale: z.string().min(1),
+});
+
+export type Triage = z.infer<typeof triageSchema>;
+
+export interface ConfirmedFinding extends ToolFinding {
+  rationale: string;
+}
+
+export interface ScanReport {
+  target: string;
+  provider: string;
+  steps: number;
+  requestsMade: number;
+  /** Why the loop ended: the agent finished, or a limit stopped it. */
+  stoppedBecause: 'agent_finished' | 'budget_exceeded' | 'killed';
+  summary: string;
+  candidateCount: number;
+  findings: ConfirmedFinding[];
+  inputTokens: number;
+  outputTokens: number;
+}

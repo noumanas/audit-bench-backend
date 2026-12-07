@@ -1,0 +1,85 @@
+import {
+  extractExpressRoutes,
+  extractNestRoutes,
+  extractNextRoutes,
+  extractRoutes,
+} from './route-extractors';
+
+describe('extractExpressRoutes', () => {
+  const content = [
+    "const router = express.Router();", // line 1
+    "router.get('/orders', listOrders);", // line 2
+    "router.post('/orders', createOrder);", // line 3
+    "app.all('/health', health);", // line 4
+    "axios.get('https://api.other.io/x');", // line 5 — not a route
+  ].join('\n');
+
+  it('finds method + path + line and skips HTTP-client calls', () => {
+    const routes = extractExpressRoutes({ path: 'src/routes.ts', content });
+    expect(routes).toHaveLength(3);
+    expect(routes[0]).toMatchObject({ method: 'GET', pattern: '/orders', line: 2, framework: 'express' });
+    expect(routes[1]).toMatchObject({ method: 'POST', pattern: '/orders', line: 3 });
+    expect(routes[2]).toMatchObject({ method: 'ANY', pattern: '/health', line: 4 });
+  });
+});
+
+describe('extractNestRoutes', () => {
+  const content = [
+    "@Controller('orders')", // line 1
+    'export class OrdersController {', // 2
+    '  @Get(":id")', // 3
+    '  findOne(@Param("id") id: string) {}', // 4
+    '  @Post()', // 5
+    '  create() {}', // 6
+    '}', // 7
+  ].join('\n');
+
+  it('joins the controller prefix with each method and records the line + handler', () => {
+    const routes = extractNestRoutes({ path: 'orders.controller.ts', content });
+    expect(routes).toEqual([
+      expect.objectContaining({ method: 'GET', pattern: '/orders/:id', line: 3, handler: 'findOne', framework: 'nest' }),
+      expect.objectContaining({ method: 'POST', pattern: '/orders', line: 5, handler: 'create' }),
+    ]);
+  });
+});
+
+describe('extractNextRoutes', () => {
+  it('derives an app-router API route and its methods from the file path', () => {
+    const routes = extractNextRoutes({
+      path: 'app/api/orders/[id]/route.ts',
+      content: 'export async function GET() {}\nexport async function DELETE() {}',
+    });
+    expect(routes).toEqual([
+      expect.objectContaining({ method: 'GET', pattern: '/api/orders/:id', framework: 'next' }),
+      expect.objectContaining({ method: 'DELETE', pattern: '/api/orders/:id' }),
+    ]);
+  });
+
+  it('handles catch-all segments and route groups, and treats a page as a GET', () => {
+    expect(extractNextRoutes({ path: 'app/(shop)/files/[...path]/route.ts', content: 'export function GET(){}' })[0]).toMatchObject(
+      { pattern: '/files/*', method: 'GET' },
+    );
+    expect(extractNextRoutes({ path: 'app/dashboard/page.tsx', content: 'export default function Page(){}' })[0]).toMatchObject(
+      { pattern: '/dashboard', method: 'GET' },
+    );
+  });
+
+  it('supports the pages/api router', () => {
+    expect(extractNextRoutes({ path: 'pages/api/users/[id].ts', content: '' })[0]).toMatchObject({
+      pattern: '/api/users/:id',
+      method: 'ANY',
+    });
+  });
+});
+
+describe('extractRoutes', () => {
+  it('chooses the right extractor per file and skips non-source files', () => {
+    const routes = extractRoutes([
+      { path: 'app/api/health/route.ts', content: 'export function GET(){}' },
+      { path: 'src/orders.controller.ts', content: "@Controller('orders')\n@Get()\nlist(){}" },
+      { path: 'src/legacy.ts', content: "app.get('/legacy', h)" },
+      { path: 'README.md', content: "app.get('/not-a-route', h)" },
+    ]);
+    expect(routes.map((r) => r.pattern).sort()).toEqual(['/api/health', '/legacy', '/orders']);
+  });
+});

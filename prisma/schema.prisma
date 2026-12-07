@@ -122,24 +122,26 @@ model Plan {
 // OR-scope query pattern in workspace-scope.ts) rather than being migrated
 // in, so joining a team never exposes or reassigns someone's past work.
 model Organization {
-  id              String               @id @default(uuid())
-  name            String
-  slug            String               @unique
-  plan            Plan                 @relation(fields: [planId], references: [id])
-  planId          String
+  id                  String               @id @default(uuid())
+  name                String
+  slug                String               @unique
+  plan                Plan                 @relation(fields: [planId], references: [id])
+  planId              String
   // Same rule as User.planExpiresAt, for the org's shared plan.
-  planExpiresAt   DateTime?
-  createdAt       DateTime             @default(now())
-  members         User[]               @relation("OrganizationMembers")
-  invites         OrganizationInvite[]
-  planRequests    PlanRequest[]        @relation("PlanRequestsByOrganization")
-  audits          Audit[]
-  scanJobs        ScanJob[]
-  benchmarkModels BenchmarkModel[]
-  investigations  Investigation[]
-  subscriptions   Subscription[]       @relation("OrgSubscriptions")
-  payments        Payment[]            @relation("OrgPayments")
-  reviewSettings  ReviewSettings?
+  planExpiresAt       DateTime?
+  createdAt           DateTime             @default(now())
+  members             User[]               @relation("OrganizationMembers")
+  invites             OrganizationInvite[]
+  planRequests        PlanRequest[]        @relation("PlanRequestsByOrganization")
+  audits              Audit[]
+  scanJobs            ScanJob[]
+  benchmarkModels     BenchmarkModel[]
+  investigations      Investigation[]
+  subscriptions       Subscription[]       @relation("OrgSubscriptions")
+  payments            Payment[]            @relation("OrgPayments")
+  reviewSettings      ReviewSettings?
+  verifiedScanTargets VerifiedScanTarget[]
+  dynamicScanRuns     DynamicScanRun[]
 }
 
 // Invite by email — the only join path in this version (no public
@@ -243,6 +245,8 @@ model User {
   notificationsSeenAt   DateTime?
   activityLogs          ActivityLog[]
   passwordReset         PasswordReset?
+  verifiedScanTargets   VerifiedScanTarget[]
+  dynamicScanRuns       DynamicScanRun[]
   audits                Audit[]
   scanJobs              ScanJob[]
   planRequests          PlanRequest[]        @relation("PlanRequestsByUser")
@@ -853,29 +857,29 @@ enum ActivityType {
 // approximate location. Rows go with the account when it's deleted, and are
 // pruned after ACTIVITY_RETENTION_DAYS.
 model ActivityLog {
-  id          String       @id @default(uuid())
-  type        ActivityType
+  id             String       @id @default(uuid())
+  type           ActivityType
   // Null for a failed sign-in to an email with no account.
-  user        User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  userId      String?
+  user           User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId         String?
   // Snapshot of the email involved — for login_failed, the address that was tried.
-  email       String?
+  email          String?
   // How they authenticated: "password" | "google" | "github" | "gitlab".
-  method      String?
-  ip          String?
-  countryCode String?
-  region      String?
-  city        String?
-  userAgent   String?
+  method         String?
+  ip             String?
+  countryCode    String?
+  region         String?
+  city           String?
+  userAgent      String?
   // Event-specific extras: plan name, reviewing admin, signup attribution.
-  metadata    Json?
+  metadata       Json?
   // The team the user belonged to when this happened, stamped at write time.
   // A team's audit log filters on this, so joining a team never exposes a
   // member's earlier personal (or other-team) history, and leaving keeps
   // their history in the old team's log. Null: no team at the time, or an
   // event from before this was recorded.
   organizationId String?
-  createdAt   DateTime     @default(now())
+  createdAt      DateTime     @default(now())
 
   @@index([createdAt])
   @@index([userId, createdAt])
@@ -925,4 +929,71 @@ model PasswordReset {
   // When the code was last sent, for the resend cooldown.
   sentAt              DateTime  @default(now())
   createdAt           DateTime  @default(now())
+}
+
+// A staging host the customer has proven they control, so the dynamic scanner
+// (see src/dynamic-scan) is allowed to attack it. ownerScope is the org id, or
+// "user:<id>" for a solo account, so one host verifies once per workspace.
+// Ownership is proven by a DNS TXT challenge and RE-checked right before each
+// scan (ScanTargetService) — a name verified once can be re-pointed later.
+model VerifiedScanTarget {
+  id             String        @id @default(uuid())
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String?
+  createdBy      User          @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdById    String
+  // organizationId, or "user:<createdById>" for a solo account.
+  ownerScope     String
+  hostname       String
+  // 'dns_txt' (implemented) or 'file' (planned).
+  method         String        @default("dns_txt")
+  challengeToken String
+  // 'pending' until proven, 'verified' once the challenge passes.
+  status         String        @default("pending")
+  // Path prefixes the scanner may touch; empty means the whole host.
+  allowlistPaths String[]      @default([])
+  verifiedAt     DateTime?
+  // Last time ownership was (re-)checked, pass or fail.
+  lastCheckedAt  DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([ownerScope, hostname])
+  @@index([createdById])
+}
+
+// One dynamic scan's record (see src/dynamic-scan): what was attacked, what was
+// confirmed, the rendered PR comment and the check verdict. Kept as the run log
+// the dashboard shows and the audit trail the feature needs. targetHostname is
+// snapshotted so history survives the target being deleted.
+model DynamicScanRun {
+  id              String        @id @default(uuid())
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId  String?
+  createdBy       User          @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdById     String
+  targetId        String
+  targetHostname  String
+  // 'running' | 'completed' | 'failed'.
+  status          String        @default("running")
+  // Why the agent loop ended (agent_finished | budget_exceeded | killed).
+  stoppedBecause  String?
+  objective       String?
+  provider        String?
+  summary         String?
+  candidateCount  Int           @default(0)
+  // Mapped confirmed findings (MappedFinding[]).
+  findings        Json?
+  // The rendered PR/MR comment, ready to post.
+  comment         String?
+  // 'success' | 'neutral' | 'failure'.
+  checkConclusion String?
+  inputTokens     Int           @default(0)
+  outputTokens    Int           @default(0)
+  error           String?
+  createdAt       DateTime      @default(now())
+  completedAt     DateTime?
+
+  @@index([createdById])
+  @@index([organizationId])
 }

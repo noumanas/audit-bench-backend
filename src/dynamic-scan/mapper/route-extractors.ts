@@ -1,0 +1,158 @@
+import { RouteEntry, RouteFramework } from './route-table';
+
+/**
+ * Builds a route table from source files, so a scanned URL can be traced to
+ * the handler that served it. Three framework extractors, chosen per file:
+ * Next.js (by file path), then Nest (by @Controller decorators), then Express
+ * (by app/router method calls). Lightweight parsing, not a full AST: good
+ * enough to locate a handler, and honest about the cases it misses (dynamic
+ * routes, routers mounted under a prefix, middleware) — callers fall back to
+ * "file, not exact line" when a match is uncertain.
+ */
+
+export interface SourceFile {
+  /** Repo-relative, forward-slash path. */
+  path: string;
+  content: string;
+}
+
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
+
+function lineOf(content: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index && i < content.length; i++) {
+    if (content[i] === '\n') line++;
+  }
+  return line;
+}
+
+function joinPattern(...parts: string[]): string {
+  const joined = parts
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join('/')
+    .replace(/\/{2,}/g, '/');
+  const withSlash = joined.startsWith('/') ? joined : `/${joined}`;
+  return withSlash.length > 1 ? withSlash.replace(/\/$/, '') : withSlash;
+}
+
+/** Express / Koa-style `app.get('/x', ...)`, `router.post('/y', ...)`. */
+export function extractExpressRoutes(file: SourceFile): RouteEntry[] {
+  const routes: RouteEntry[] = [];
+  const re = /\b([A-Za-z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|options|head|all)\s*\(\s*(['"`])([^'"`]+)\3/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(file.content))) {
+    const path = m[4];
+    // Route paths start with "/"; this skips HTTP-client calls like axios.get('https://…').
+    if (!path.startsWith('/')) continue;
+    const verb = m[2].toLowerCase();
+    routes.push({
+      method: verb === 'all' ? 'ANY' : verb.toUpperCase(),
+      pattern: normalizeExpressPattern(path),
+      file: file.path,
+      line: lineOf(file.content, m.index),
+      framework: 'express',
+    });
+  }
+  return routes;
+}
+
+/** NestJS: a class `@Controller('prefix')` plus method decorators `@Get('sub')`. */
+export function extractNestRoutes(file: SourceFile): RouteEntry[] {
+  if (!/@Controller\s*\(/.test(file.content)) return [];
+  const prefixMatch = /@Controller\s*\(\s*(?:['"`]([^'"`]*)['"`])?/.exec(file.content);
+  const prefix = prefixMatch?.[1] ?? '';
+
+  const routes: RouteEntry[] = [];
+  const re = /@(Get|Post|Put|Patch|Delete|Options|Head|All)\s*\(\s*(?:['"`]([^'"`]*)['"`])?\s*\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(file.content))) {
+    const verb = m[1].toUpperCase();
+    const sub = m[2] ?? '';
+    // The handler method name usually follows the decorator.
+    const after = file.content.slice(m.index, m.index + 400);
+    const handler = /\b([A-Za-z_$][\w$]*)\s*\(/.exec(after.replace(/@\w+\s*\([^)]*\)/g, ''))?.[1];
+    routes.push({
+      method: verb === 'ALL' ? 'ANY' : verb,
+      pattern: normalizeExpressPattern(joinPattern(prefix, sub)),
+      file: file.path,
+      line: lineOf(file.content, m.index),
+      framework: 'nest',
+      handler,
+    });
+  }
+  return routes;
+}
+
+/** Next.js routes from the file path: app-router route.ts/page, and pages/api. */
+export function extractNextRoutes(file: SourceFile): RouteEntry[] {
+  const norm = file.path.replace(/\\/g, '/');
+  const appMatch = /(?:^|\/)app\/(.*)\/(route|page)\.(t|j)sx?$/.exec(norm);
+  if (appMatch) {
+    const pattern = nextPatternFromSegments(appMatch[1].split('/'));
+    if (appMatch[2] === 'route') {
+      // One entry per exported HTTP method handler.
+      const entries: RouteEntry[] = [];
+      for (const method of HTTP_METHODS) {
+        const re = new RegExp(`export\\s+(?:async\\s+)?(?:function\\s+${method}\\b|const\\s+${method}\\b)`);
+        const m = re.exec(file.content);
+        if (m) entries.push({ method, pattern, file: file.path, line: lineOf(file.content, m.index), framework: 'next' });
+      }
+      return entries.length ? entries : [{ method: 'ANY', pattern, file: file.path, line: 1, framework: 'next' }];
+    }
+    return [{ method: 'GET', pattern, file: file.path, line: 1, framework: 'next' }]; // a page
+  }
+
+  const pages = /(?:^|\/)pages\/(.*)\.(t|j)sx?$/.exec(norm);
+  if (pages) {
+    const segs = pages[1].split('/').filter((s) => s !== 'index');
+    if (segs.some((s) => s.startsWith('_'))) return []; // _app, _document, _error — not routes
+    const isApi = segs[0] === 'api';
+    return [
+      { method: isApi ? 'ANY' : 'GET', pattern: nextPatternFromSegments(segs), file: file.path, line: 1, framework: 'next' },
+    ];
+  }
+  return [];
+}
+
+/** All routes across a set of files, framework chosen per file. */
+export function extractRoutes(files: SourceFile[]): RouteEntry[] {
+  const routes: RouteEntry[] = [];
+  for (const file of files) {
+    if (!/\.(t|j)sx?$/.test(file.path)) continue;
+    const next = extractNextRoutes(file);
+    if (next.length) {
+      routes.push(...next);
+      continue;
+    }
+    routes.push(...extractNestRoutes(file));
+    routes.push(...extractExpressRoutes(file));
+  }
+  return routes;
+}
+
+/** Express path params/catch-alls → the matcher's `:param` / `*` form. */
+function normalizeExpressPattern(pattern: string): string {
+  return pattern
+    .replace(/\(\?:.*?\)/g, '') // drop inline regex groups
+    .replace(/\*/g, '*')
+    .replace(/:[A-Za-z0-9_]+\??/g, (s) => s.replace('?', '')); // keep :param, drop optional marker
+}
+
+/** Next.js folder segments → a `:param` / `*` pattern; route groups and slots dropped. */
+function nextPatternFromSegments(segments: string[]): string {
+  const parts: string[] = [];
+  for (const raw of segments) {
+    const seg = raw.trim();
+    if (!seg) continue;
+    if (/^\(.*\)$/.test(seg)) continue; // (group) — doesn't affect the URL
+    if (seg.startsWith('@')) continue; // @slot parallel route
+    if (/^\[\.\.\.[^\]]+\]$/.test(seg)) {
+      parts.push('*'); // [...slug] catch-all
+      continue;
+    }
+    const dyn = /^\[\[?\.{0,3}([^\]]+?)\]?\]$/.exec(seg);
+    parts.push(dyn ? `:${dyn[1].replace(/^\.\.\./, '')}` : seg);
+  }
+  return joinPattern(...parts);
+}

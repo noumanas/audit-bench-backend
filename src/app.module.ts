@@ -32,6 +32,7 @@ import { FixModule } from './fix/fix.module';
 import { EmailModule } from './email/email.module';
 import { OrganizationModule } from './organization/organization.module';
 import { AlignmentLabModule } from './alignment-lab/alignment-lab.module';
+import { DynamicScanModule } from './dynamic-scan/dynamic-scan.module';
 import { WebVitalsModule } from './web-vitals/web-vitals.module';
 
 @Module({
@@ -65,6 +66,7 @@ import { WebVitalsModule } from './web-vitals/web-vitals.module';
     BitbucketModule,
     FixModule,
     AlignmentLabModule,
+    DynamicScanModule,
     WebVitalsModule,
     PublicScanModule,
     RevenueModule,
