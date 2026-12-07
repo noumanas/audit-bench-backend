@@ -7,16 +7,22 @@ import { ToolFinding } from "./tool-belt";
  * loosely here and then re-parsed against the chosen tool's own schema, so a
  * tool can't be called with arguments it never declared.
  */
+// Models frequently emit an explicit JSON null for a field they have no value
+// for (summary before done, args when no tool). `.default()` only fills in for
+// `undefined`, so coerce null → the empty default here rather than throwing.
+const nullableString = (fallback = "") =>
+  z.preprocess((v) => v ?? fallback, z.string());
+
 export const agentActionSchema = z.object({
-  reasoning: z.string().min(1),
+  reasoning: nullableString(),
   /** Name of a tool from the belt, or null to stop. */
   tool: z.string().nullable().optional().default(null),
   /** The chosen tool's arguments; shape checked against that tool. */
-  args: z.record(z.string(), z.any()).optional().default({}),
+  args: z.preprocess((v) => v ?? {}, z.record(z.string(), z.any())).default({}),
   /** True when the agent is done. */
-  done: z.boolean().optional().default(false),
+  done: z.preprocess((v) => v ?? false, z.boolean()).default(false),
   /** Set when done: a short wrap-up of the run. */
-  summary: z.string().optional().default(""),
+  summary: nullableString(),
 });
 
 export type AgentAction = z.infer<typeof agentActionSchema>;
