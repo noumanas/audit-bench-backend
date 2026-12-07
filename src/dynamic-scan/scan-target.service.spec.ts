@@ -86,6 +86,37 @@ describe('ScanTargetService', () => {
     expect(verified.verifiedAt).toBeInstanceOf(Date);
   });
 
+  it('accepts a value the DNS panel stored with literal quotes', async () => {
+    const prisma = fakePrisma();
+    const pending = await new ScanTargetService(prisma as never, fakeResolver({})).requestVerification(actor, {
+      hostname: 'staging.acme.io',
+    });
+    const svc = new ScanTargetService(prisma as never, fakeResolver({ [pending.challenge.name]: [`"${pending.challenge.value}"`] }));
+    expect((await svc.verify(actor, pending.id)).status).toBe('verified');
+  });
+
+  it('explains a missing record, with the host to type for providers that append the domain', async () => {
+    const prisma = fakePrisma();
+    const svc = new ScanTargetService(prisma as never, fakeResolver({}));
+    const pending = await svc.requestVerification(actor, { hostname: 'staging.acme.io' });
+    await expect(svc.verify(actor, pending.id)).rejects.toThrow(/No matching TXT record.*"_auditbench-challenge\.staging"/);
+  });
+
+  it('explains a stale value (host re-added → new token) and shows what it found', async () => {
+    const prisma = fakePrisma();
+    const first = await new ScanTargetService(prisma as never, fakeResolver({})).requestVerification(actor, {
+      hostname: 'staging.acme.io',
+    });
+    const second = await new ScanTargetService(prisma as never, fakeResolver({})).requestVerification(actor, {
+      hostname: 'staging.acme.io',
+    });
+    const svc = new ScanTargetService(prisma as never, fakeResolver({ [first.challenge.name]: [first.challenge.value] }));
+    const err = await svc.verify(actor, second.id).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as Error).message).toContain("value doesn't match");
+    expect((err as Error).message).toContain(first.challenge.value);
+  });
+
   it('re-checks ownership at scan time and refuses when the record is gone', async () => {
     const prisma = fakePrisma();
     const pending = await new ScanTargetService(prisma as never, fakeResolver({})).requestVerification(actor, {

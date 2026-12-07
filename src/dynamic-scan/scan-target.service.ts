@@ -134,7 +134,7 @@ export class ScanTargetService {
   /** Checks the challenge now and marks the host verified if it passes. */
   async verify(actor: RequestUser, id: string): Promise<ScanTargetView> {
     const target = await this.load(actor, id);
-    const ok = await this.challengePasses(target.hostname, target.challengeToken);
+    const { ok, found } = await this.checkChallenge(target.hostname, target.challengeToken);
     const row = await this.prisma.verifiedScanTarget.update({
       where: { id: target.id },
       data: {
@@ -144,9 +144,7 @@ export class ScanTargetService {
       },
     });
     if (!ok) {
-      throw new BadRequestException(
-        `TXT record not found yet. Add a TXT record at "${CHALLENGE_SUBDOMAIN}.${target.hostname}" with value "${TOKEN_PREFIX}${target.challengeToken}", then try again (DNS can take a few minutes).`,
-      );
+      throw new BadRequestException(this.verifyFailureMessage(target.hostname, target.challengeToken, found));
     }
     return this.view(row);
   }
@@ -194,14 +192,44 @@ export class ScanTargetService {
   }
 
   private async challengePasses(hostname: string, token: string): Promise<boolean> {
+    return (await this.checkChallenge(hostname, token)).ok;
+  }
+
+  /**
+   * Looks up the challenge record and says what it saw, so a failed verify can
+   * tell "no record at that name" (wrong host field, not propagated) apart from
+   * "record there, wrong value" (stale token after re-adding the host).
+   */
+  private async checkChallenge(hostname: string, token: string): Promise<{ ok: boolean; found: string[] }> {
     const name = `${CHALLENGE_SUBDOMAIN}.${hostname}`;
     const expected = `${TOKEN_PREFIX}${token}`;
+    let values: string[];
     try {
-      const values = await this.resolveTxt(name);
-      return values.some((v) => v.trim() === expected);
+      values = await this.resolveTxt(name);
     } catch {
       // NXDOMAIN / no records / lookup error: simply not verified yet.
-      return false;
+      return { ok: false, found: [] };
     }
+    // Some DNS panels store the quotes typed around a value as part of it.
+    const clean = values.map((v) => v.trim().replace(/^"(.*)"$/, '$1').trim());
+    return { ok: clean.includes(expected), found: clean };
+  }
+
+  private verifyFailureMessage(hostname: string, token: string, found: string[]): string {
+    const name = `${CHALLENGE_SUBDOMAIN}.${hostname}`;
+    const expected = `${TOKEN_PREFIX}${token}`;
+    const ours = found.filter((v) => v.startsWith(TOKEN_PREFIX));
+    if (ours.length > 0) {
+      return (
+        `Found a TXT record at "${name}", but its value doesn't match. Expected "${expected}", found "${ours[0]}". ` +
+        `Re-adding a host issues a new value — update the record to the one shown here, then try again.`
+      );
+    }
+    const zoneHint = hostname.split('.').length > 2 ? hostname.split('.').slice(-2).join('.') : hostname;
+    return (
+      `No matching TXT record at "${name}" yet. Add a TXT record with value "${expected}". ` +
+      `If your DNS provider adds your domain automatically, enter only the part before ".${zoneHint}" as the host ` +
+      `(e.g. "${name.slice(0, -(zoneHint.length + 1))}"). DNS can take a few minutes to update.`
+    );
   }
 }
