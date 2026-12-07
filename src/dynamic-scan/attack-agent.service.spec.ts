@@ -11,7 +11,9 @@ const resolver: Resolver = async () => ['93.184.216.34']; // public IP, offline
 function fakeLlm(queue: unknown[]) {
   const completeStructured = jest.fn(async () => {
     if (!queue.length) throw new Error('fakeLlm ran out of queued responses');
-    return { result: queue.shift(), usage };
+    const next = queue.shift();
+    if (next instanceof Error) throw next; // lets a test simulate a triage failure
+    return { result: next, usage };
   });
   return {
     resolveProvider: (p?: string) => (p ?? 'local') as never,
@@ -68,6 +70,16 @@ describe('AttackAgentService.runScan', () => {
     expect(report.target).toBe('https://staging.acme.io');
     expect(report.inputTokens).toBeGreaterThan(0);
     expect(events.some((e) => e.startsWith('finding:'))).toBe(true);
+  });
+
+  it('keeps a finding as unverified (not confirmed) when triage fails', async () => {
+    const llm = fakeLlm([useTool, finish, new Error('model down')]);
+    const tool = mockTool([finding({ title: 'Maybe-SQLi', severity: 'critical' })]);
+    const report = await new AttackAgentService(llm, [tool], resolver).runScan(input);
+
+    expect(report.triageIncomplete).toBe(true);
+    expect(report.findings).toHaveLength(1);
+    expect(report.findings[0].triaged).toBe(false); // never silently confirmed
   });
 
   it('gives the tool the pinned target, never a model-supplied host', async () => {

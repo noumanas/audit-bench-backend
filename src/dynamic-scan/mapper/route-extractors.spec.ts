@@ -41,6 +41,17 @@ describe('extractNestRoutes', () => {
       expect.objectContaining({ method: 'POST', pattern: '/orders', line: 5, handler: 'create' }),
     ]);
   });
+
+  it('uses each controller’s own prefix when a file holds more than one', () => {
+    const two = [
+      "@Controller('users')",
+      'class U { @Get() list(){} }',
+      "@Controller('orders')",
+      'class O { @Get(":id") one(){} }',
+    ].join('\n');
+    const routes = extractNestRoutes({ path: 'multi.ts', content: two });
+    expect(routes.map((r) => r.pattern)).toEqual(['/users', '/orders/:id']);
+  });
 });
 
 describe('extractNextRoutes', () => {
@@ -62,6 +73,11 @@ describe('extractNextRoutes', () => {
     expect(extractNextRoutes({ path: 'app/dashboard/page.tsx', content: 'export default function Page(){}' })[0]).toMatchObject(
       { pattern: '/dashboard', method: 'GET' },
     );
+  });
+
+  it('maps optional catch-all [[...slug]] to a wildcard', () => {
+    const [route] = extractNextRoutes({ path: 'app/docs/[[...slug]]/route.ts', content: 'export function GET(){}' });
+    expect(route.pattern).toBe('/docs/*');
   });
 
   it('supports the pages/api router', () => {

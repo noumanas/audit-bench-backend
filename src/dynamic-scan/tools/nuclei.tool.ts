@@ -29,16 +29,31 @@ type NucleiArgs = z.infer<typeof argsSchema>;
 /** Runs `docker` with the given argv; injectable so tests never spawn a process. */
 export type DockerRunner = (argv: string[], timeoutMs: number) => Promise<{ stdout: string; stderr: string }>;
 
-const defaultDockerRunner: DockerRunner = (argv, timeoutMs) =>
+export const defaultDockerRunner: DockerRunner = (argv, timeoutMs) =>
   new Promise((resolve, reject) => {
     execFile('docker', argv, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
-      // Nuclei exits non-zero in some no-match/benign cases; surface output and let the parser decide.
-      if (err && !stdout) return reject(err);
+      if (err) {
+        const e = err as NodeJS.ErrnoException & { killed?: boolean };
+        // A timeout (killed) or a truncated-output error means coverage was cut
+        // short — fail even if some output arrived, so partial results aren't
+        // reported as a complete scan.
+        if (e.killed || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(err);
+        // Otherwise Nuclei's own non-zero exits are benign (e.g. no matches):
+        // accept only when it actually produced output.
+        if (!stdout) return reject(err);
+      }
       resolve({ stdout, stderr });
     });
   });
 
 const SEVERITIES = new Set(['info', 'low', 'medium', 'high', 'critical']);
+const HTTP_VERBS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']);
+
+/** The HTTP method from a raw request's start line ("POST /x HTTP/1.1"), or undefined. */
+function methodFromRequest(request: string | undefined): string | undefined {
+  const verb = request?.trimStart().split(/\s+/, 1)[0]?.toUpperCase();
+  return verb && HTTP_VERBS.has(verb) ? verb : undefined;
+}
 
 @Injectable()
 export class NucleiTool implements AttackTool<NucleiArgs> {
@@ -75,7 +90,8 @@ export class NucleiTool implements AttackTool<NucleiArgs> {
     if (process.env.DYNAMIC_SCAN_DOCKER_NETWORK) {
       dockerArgs.push('--network', process.env.DYNAMIC_SCAN_DOCKER_NETWORK);
     }
-    dockerArgs.push(image, '-jsonl', '-silent', '-disable-update-check', '-rate-limit', String(rateLimit));
+    // -irr includes the matched request/response in the JSONL, so findings carry real proof.
+    dockerArgs.push(image, '-jsonl', '-irr', '-silent', '-disable-update-check', '-rate-limit', String(rateLimit));
     for (const url of urls) dockerArgs.push('-u', url);
     if (args.tags.length) dockerArgs.push('-tags', args.tags.join(','));
     if (args.severities.length) dockerArgs.push('-severity', args.severities.join(','));
@@ -110,18 +126,26 @@ export function parseNucleiJsonl(stdout: string): ToolFinding[] {
     const info = row.info ?? {};
     const severity = SEVERITIES.has(info.severity) ? info.severity : 'info';
     const url: string | undefined = row['matched-at'] || row.matched_at || row.host;
+    const request: string | undefined = row.request;
+    const response: string | undefined = row.response;
+    const extracted: string[] | undefined = row['extracted-results'] || row.extracted_results;
     const evidenceParts = [
       `template: ${row['template-id'] || row.templateID || 'unknown'}`,
       info.name ? `name: ${info.name}` : '',
       row['matcher-name'] ? `matcher: ${row['matcher-name']}` : '',
       url ? `at: ${url}` : '',
+      extracted?.length ? `extracted: ${extracted.join(', ').slice(0, 300)}` : '',
+      request ? `\n--- request ---\n${request.slice(0, 800)}` : '',
+      response ? `\n--- response ---\n${response.slice(0, 800)}` : '',
     ].filter(Boolean);
     findings.push({
       tool: 'nuclei',
       title: info.name || row['template-id'] || 'Nuclei finding',
       severity,
       url,
-      method: (row.type || '').toUpperCase() === 'HTTP' ? 'GET' : undefined,
+      // The real method, read from the captured request; left undefined (matches any
+      // method) rather than invented, so method-specific route matching stays correct.
+      method: methodFromRequest(request),
       evidence: evidenceParts.join(' · '),
     });
   }

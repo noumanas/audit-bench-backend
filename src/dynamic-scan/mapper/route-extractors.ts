@@ -59,9 +59,22 @@ export function extractExpressRoutes(file: SourceFile): RouteEntry[] {
 
 /** NestJS: a class `@Controller('prefix')` plus method decorators `@Get('sub')`. */
 export function extractNestRoutes(file: SourceFile): RouteEntry[] {
-  if (!/@Controller\s*\(/.test(file.content)) return [];
-  const prefixMatch = /@Controller\s*\(\s*(?:['"`]([^'"`]*)['"`])?/.exec(file.content);
-  const prefix = prefixMatch?.[1] ?? '';
+  // Each @Controller and its prefix, in file order — a file may hold several.
+  const controllers: { index: number; prefix: string }[] = [];
+  const cre = /@Controller\s*\(\s*(?:['"`]([^'"`]*)['"`])?/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = cre.exec(file.content))) controllers.push({ index: cm.index, prefix: cm[1] ?? '' });
+  if (controllers.length === 0) return [];
+
+  // The prefix of the controller a method belongs to = the last @Controller before it.
+  const prefixFor = (methodIndex: number): string => {
+    let prefix = '';
+    for (const c of controllers) {
+      if (c.index < methodIndex) prefix = c.prefix;
+      else break;
+    }
+    return prefix;
+  };
 
   const routes: RouteEntry[] = [];
   const re = /@(Get|Post|Put|Patch|Delete|Options|Head|All)\s*\(\s*(?:['"`]([^'"`]*)['"`])?\s*\)/g;
@@ -69,6 +82,7 @@ export function extractNestRoutes(file: SourceFile): RouteEntry[] {
   while ((m = re.exec(file.content))) {
     const verb = m[1].toUpperCase();
     const sub = m[2] ?? '';
+    const prefix = prefixFor(m.index);
     // The handler method name usually follows the decorator.
     const after = file.content.slice(m.index, m.index + 400);
     const handler = /\b([A-Za-z_$][\w$]*)\s*\(/.exec(after.replace(/@\w+\s*\([^)]*\)/g, ''))?.[1];
@@ -147,12 +161,13 @@ function nextPatternFromSegments(segments: string[]): string {
     if (!seg) continue;
     if (/^\(.*\)$/.test(seg)) continue; // (group) — doesn't affect the URL
     if (seg.startsWith('@')) continue; // @slot parallel route
-    if (/^\[\.\.\.[^\]]+\]$/.test(seg)) {
-      parts.push('*'); // [...slug] catch-all
+    // [...slug] and optional [[...slug]] catch-alls both map to "*".
+    if (/^\[\[\.\.\.[^\]]+\]\]$/.test(seg) || /^\[\.\.\.[^\]]+\]$/.test(seg)) {
+      parts.push('*');
       continue;
     }
-    const dyn = /^\[\[?\.{0,3}([^\]]+?)\]?\]$/.exec(seg);
-    parts.push(dyn ? `:${dyn[1].replace(/^\.\.\./, '')}` : seg);
+    const dyn = /^\[([^\].]+)\]$/.exec(seg); // [id] → :id
+    parts.push(dyn ? `:${dyn[1]}` : seg);
   }
   return joinPattern(...parts);
 }

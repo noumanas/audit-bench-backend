@@ -12,6 +12,7 @@ const report = (over: Partial<ScanReport> = {}): ScanReport => ({
   summary: 's',
   candidateCount: 4,
   findings: [],
+  triageIncomplete: false,
   inputTokens: 1,
   outputTokens: 1,
   ...over,
@@ -56,6 +57,13 @@ describe('scanCheckConclusion', () => {
   it('is neutral (never failure) when a scan stopped early with nothing found', () => {
     expect(scanCheckConclusion(report({ stoppedBecause: 'budget_exceeded' }), [])).toBe('neutral');
   });
+  it('does not fail on an UNVERIFIED (untriaged) critical', () => {
+    const untriaged = mapped({ finding: { ...mapped().finding, triaged: false } });
+    expect(scanCheckConclusion(report({ triageIncomplete: true }), [untriaged])).toBe('neutral');
+  });
+  it('is neutral when triage was incomplete even with no findings', () => {
+    expect(scanCheckConclusion(report({ triageIncomplete: true }), [])).toBe('neutral');
+  });
 });
 
 describe('scanCheck', () => {
@@ -87,6 +95,13 @@ describe('buildScanComment', () => {
 
   it('says so cleanly when nothing was found', () => {
     expect(buildScanComment(report(), [])).toContain('no exploitable issues');
+  });
+
+  it('lists untriaged findings under a "Could not be verified" section, not as confirmed', () => {
+    const untriaged = mapped({ finding: { ...mapped().finding, triaged: false, rationale: 'Not verified — scan stopped.' } });
+    const comment = buildScanComment(report({ triageIncomplete: true }), [untriaged]);
+    expect(comment).toContain('Could not be verified');
+    expect(comment).not.toContain("Why it's real");
   });
 
   it('notes when a scan did not finish', () => {

@@ -24,6 +24,12 @@ function fakePrisma() {
       },
       findMany: async () => rows,
       findFirst: async ({ where }: any) => rows.find((r) => r.id === where.id) ?? null,
+      count: async ({ where }: any) =>
+        rows.filter((r) => {
+          if (where.status && r.status !== where.status) return false;
+          if (where.createdAt?.gte && !(r.createdAt >= where.createdAt.gte)) return false;
+          return true;
+        }).length,
     },
   };
 }
@@ -38,6 +44,7 @@ const orchestrated = {
     summary: 'done',
     candidateCount: 2,
     findings: [],
+    triageIncomplete: false,
     inputTokens: 9,
     outputTokens: 4,
   },
@@ -116,6 +123,14 @@ describe('DynamicScanRunnerService', () => {
     const row = prisma.rows.find((r) => r.id === id);
     expect(row.status).toBe('failed');
     expect(row.error).toContain('no longer be confirmed');
+  });
+
+  it('refuses to start a scan when one is already running for the workspace', async () => {
+    const { svc, prisma } = setup({ orchestrate: () => new Promise(() => undefined) });
+    process.env.DYNAMIC_SCAN_MAX_CONCURRENT = '1';
+    prisma.rows.push({ id: 'existing', status: 'running', createdById: 'u1', organizationId: null, createdAt: new Date() });
+    await expect(svc.startRun(actor, { targetId: 't1' })).rejects.toThrow(/already running/);
+    delete process.env.DYNAMIC_SCAN_MAX_CONCURRENT;
   });
 
   it('scopes get to the caller', async () => {

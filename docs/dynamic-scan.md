@@ -18,7 +18,7 @@ This folder (`src/dynamic-scan`) holds: the ownership-verification gate, the age
 | `target-guard.ts` | Resolves the verified hostname, refuses private/loopback/link-local/metadata IPs (SSRF + DNS-rebinding), pins the public IP, and checks every URL is in scope. |
 | `budget.ts` | `Budget` (step / request / wall-clock caps) and `KillSwitch`. Checked before every step and tool run. |
 | `tool-belt.ts` | `AttackTool` interface and the injected `AttackContext` (target, budget, kill switch, live-feed `emit`). |
-| `attack-agent.service.ts` | The loop: ask the model for the next action → validate the tool + args → run it → feed the result back as untrusted data → stop on done/budget/kill → triage candidates. Runs on the existing `LlmService` (any provider, including the self-hosted local model). |
+| `attack-agent.service.ts` | The loop: ask the model for the next action → validate the tool + args → run it → feed the result back as untrusted data → stop on done/budget/kill → triage candidates. Runs on the existing `LlmService`, so it uses whichever provider the workspace is configured for. |
 | `tools/nuclei.tool.ts` | Real Nuclei scanner in a throwaway container, pinned to the vetted IP with `--add-host`. Execution is behind an injectable runner, so tests never spawn a process. |
 | `mapper/route-table.ts`, `mapper/route-extractors.ts`, `mapper/finding-mapper.ts` | The differentiator: build a route table from the repo at the scanned commit (Express / Nest / Next), match an exploited URL+method to its handler file + line, then to the PR's changed lines. `mapFindings(findings, files, changed?)` returns each finding with its route and whether this PR introduced it. |
 | `reporter.ts` | Renders a scan into the unified PR comment (confirmed exploits, each mapped to the line that caused it, PR-introduced first) and a GitHub Check ("Audit Bench Ai · Dynamic" — fails on a confirmed critical). Pure functions. |
@@ -45,7 +45,9 @@ Go through the gate — never call the agent with a caller-supplied host:
 const report = await dynamicScan.runVerifiedScan(actor, {
   targetId,
   objective: 'Focus on the /api/orders route changed in PR #128',
-  provider: 'local', // keep code on your own model
+  // provider: scans use the configured DEFAULT_LLM_PROVIDER. To keep scan data
+  // on a self-hosted model, configure a local LLM provider first (not every
+  // deployment has one) — don't assume 'local' keeps data on-prem.
   budget: { maxSteps: 12 },
   onEvent: (e) => dashboard.push(e), // live feed
 });

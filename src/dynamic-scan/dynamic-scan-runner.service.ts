@@ -38,6 +38,16 @@ export class DynamicScanRunnerService {
     }
   }
 
+  /** Most scans one workspace may have running at once — each one spends paid model calls. */
+  private get maxConcurrent(): number {
+    return Math.max(1, Number(process.env.DYNAMIC_SCAN_MAX_CONCURRENT) || 2);
+  }
+
+  /** Most scans one workspace may start per rolling 24h. */
+  private get maxPerDay(): number {
+    return Math.max(1, Number(process.env.DYNAMIC_SCAN_MAX_PER_DAY) || 25);
+  }
+
   private scope(actor: RequestUser): Prisma.DynamicScanRunWhereInput {
     return actor.organizationId
       ? { OR: [{ organizationId: actor.organizationId }, { createdById: actor.id, organizationId: null }] }
@@ -50,6 +60,21 @@ export class DynamicScanRunnerService {
     const target = await this.scanTargets.getOwned(actor, input.targetId); // scoped; throws if not theirs
     if (target.status !== 'verified') {
       throw new ForbiddenException('Verify ownership of this target before scanning it.');
+    }
+
+    // Cap concurrent and daily scans per workspace so a user can't pile up paid,
+    // overlapping scanners. (count-then-create has a small race, bounded by the
+    // auth rate limit; a DB constraint would make it exact — noted for later.)
+    const scope = this.scope(actor);
+    const [running, today] = await Promise.all([
+      this.prisma.dynamicScanRun.count({ where: { ...scope, status: 'running' } }),
+      this.prisma.dynamicScanRun.count({ where: { ...scope, createdAt: { gte: new Date(Date.now() - 24 * 3600_000) } } }),
+    ]);
+    if (running >= this.maxConcurrent) {
+      throw new ForbiddenException(`A scan is already running (limit ${this.maxConcurrent}). Wait for it to finish.`);
+    }
+    if (today >= this.maxPerDay) {
+      throw new ForbiddenException(`Daily scan limit reached (${this.maxPerDay}). Try again tomorrow.`);
     }
 
     const run = await this.prisma.dynamicScanRun.create({

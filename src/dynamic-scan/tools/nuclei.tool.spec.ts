@@ -1,8 +1,9 @@
+import * as cp from 'child_process';
 import { Test } from '@nestjs/testing';
 import { Budget } from '../budget';
 import { AttackContext } from '../tool-belt';
 import { PinnedTarget, TargetScopeError } from '../target-guard';
-import { DockerRunner, NucleiTool, parseNucleiJsonl } from './nuclei.tool';
+import { DockerRunner, NucleiTool, defaultDockerRunner, parseNucleiJsonl } from './nuclei.tool';
 
 const target: PinnedTarget = {
   hostname: 'staging.acme.io',
@@ -44,6 +45,48 @@ describe('parseNucleiJsonl', () => {
   it('falls back to info for an unknown severity', () => {
     const [f] = parseNucleiJsonl(JSON.stringify({ 'template-id': 't', info: { severity: 'weird' } }));
     expect(f.severity).toBe('info');
+  });
+
+  it('reads the real method from the captured request and keeps the proof', () => {
+    const [f] = parseNucleiJsonl(
+      JSON.stringify({
+        'template-id': 'sqli',
+        info: { name: 'SQLi', severity: 'high' },
+        'matched-at': 'https://x.io/api/orders',
+        request: 'POST /api/orders HTTP/1.1\nHost: x.io\n\nid=1',
+        response: 'HTTP/1.1 500\n\nSQL error near',
+        type: 'http',
+      }),
+    );
+    expect(f.method).toBe('POST'); // not an invented GET
+    expect(f.evidence).toContain('--- request ---');
+    expect(f.evidence).toContain('--- response ---');
+  });
+
+  it('leaves the method undefined when there is no request to read it from', () => {
+    const [f] = parseNucleiJsonl(JSON.stringify({ 'template-id': 't', info: { severity: 'low' }, type: 'http' }));
+    expect(f.method).toBeUndefined();
+  });
+});
+
+describe('defaultDockerRunner', () => {
+  it('rejects a timed-out run even when partial output arrived', async () => {
+    const execFile = jest.spyOn(cp, 'execFile').mockImplementation(((_c: string, _a: string[], _o: unknown, cb: any) => {
+      const err = Object.assign(new Error('timeout'), { killed: true });
+      cb(err, 'partial\n{"template-id":"x"}', '');
+      return {} as never;
+    }) as never);
+    await expect(defaultDockerRunner(['run'], 100)).rejects.toThrow('timeout');
+    execFile.mockRestore();
+  });
+
+  it('accepts a benign non-zero exit that still produced output', async () => {
+    const execFile = jest.spyOn(cp, 'execFile').mockImplementation(((_c: string, _a: string[], _o: unknown, cb: any) => {
+      cb(Object.assign(new Error('exit 1'), { code: 1 }), '{"template-id":"x"}', '');
+      return {} as never;
+    }) as never);
+    await expect(defaultDockerRunner(['run'], 100)).resolves.toMatchObject({ stdout: expect.stringContaining('template-id') });
+    execFile.mockRestore();
   });
 });
 

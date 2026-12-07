@@ -30,15 +30,20 @@ function ordered(mapped: MappedFinding<ConfirmedFinding>[]): MappedFinding<Confi
   });
 }
 
+const isConfirmed = (m: MappedFinding<ConfirmedFinding>) => m.finding.triaged !== false;
+
 /**
- * The merge gate. A confirmed critical blocks; other confirmed findings are
- * neutral (shown, but don't block a required check); a clean scan passes. A
- * scan that couldn't finish is neutral, never a block.
+ * The merge gate. Only a *triaged, confirmed* critical blocks — an unverified
+ * candidate (triage failed or the scan was cut short) never fails the check on
+ * its own. Other confirmed findings, any unverified ones, an incomplete triage
+ * or an unfinished scan are neutral (shown, don't block). A clean, complete
+ * scan passes.
  */
 export function scanCheckConclusion(report: ScanReport, mapped: MappedFinding<ConfirmedFinding>[]): CheckConclusion {
-  if (report.stoppedBecause !== 'agent_finished' && mapped.length === 0) return 'neutral';
-  if (mapped.some((m) => m.finding.severity === 'critical')) return 'failure';
-  return mapped.length > 0 ? 'neutral' : 'success';
+  if (mapped.some((m) => isConfirmed(m) && m.finding.severity === 'critical')) return 'failure';
+  const incomplete = report.triageIncomplete || report.stoppedBecause !== 'agent_finished';
+  if (mapped.length > 0 || incomplete) return 'neutral';
+  return 'success';
 }
 
 export interface ScanCheck {
@@ -54,18 +59,24 @@ export function scanCheck(
   headSha?: string,
 ): ScanCheck {
   const conclusion = scanCheckConclusion(report, mapped);
-  const prIntroduced = mapped.filter((m) => m.introducedByPr).length;
+  const confirmed = mapped.filter(isConfirmed);
+  const unverified = mapped.length - confirmed.length;
+  const prIntroduced = confirmed.filter((m) => m.introducedByPr).length;
   const title =
     conclusion === 'failure'
       ? 'Confirmed exploit — fix before merging'
       : conclusion === 'neutral'
-        ? mapped.length
-          ? `${mapped.length} confirmed finding${mapped.length === 1 ? '' : 's'} worth a look`
-          : 'Scan didn’t finish'
+        ? confirmed.length
+          ? `${confirmed.length} confirmed finding${confirmed.length === 1 ? '' : 's'} worth a look`
+          : unverified
+            ? `${unverified} finding(s) couldn’t be verified`
+            : 'Scan didn’t finish'
         : 'No exploitable issues found';
   const summary = [
     `Dynamic scan of ${report.target} (${report.provider}).`,
-    `**Confirmed:** ${mapped.length}${prIntroduced ? ` · **introduced by this PR:** ${prIntroduced}` : ''}`,
+    `**Confirmed:** ${confirmed.length}${prIntroduced ? ` · **introduced by this PR:** ${prIntroduced}` : ''}` +
+      (unverified ? ` · **unverified:** ${unverified}` : ''),
+    report.triageIncomplete ? '_Triage was cut short — some findings are unverified._' : '',
     report.stoppedBecause !== 'agent_finished' ? `_Scan ${report.stoppedBecause.replace(/_/g, ' ')}._` : '',
   ]
     .filter(Boolean)
@@ -75,38 +86,48 @@ export function scanCheck(
 
 /** The unified PR comment: confirmed exploits, each mapped to the line that caused it. */
 export function buildScanComment(report: ScanReport, mapped: MappedFinding<ConfirmedFinding>[]): string {
+  const confirmed = mapped.filter(isConfirmed);
+  const unverified = mapped.filter((m) => !isConfirmed(m));
   const lines: string[] = ['## 🛡️ Audit Bench Ai — dynamic scan', ''];
 
-  if (mapped.length === 0) {
+  if (confirmed.length === 0) {
     lines.push(
-      report.stoppedBecause === 'agent_finished'
+      report.stoppedBecause === 'agent_finished' && !report.triageIncomplete
         ? `Attacked \`${report.target}\` and found **no exploitable issues** in scope. ✅`
         : `The scan of \`${report.target}\` **${report.stoppedBecause.replace(/_/g, ' ')}** before finishing; nothing confirmed so far.`,
     );
-    lines.push('', footer(report));
-    return lines.join('\n');
+  } else {
+    const prIntroduced = confirmed.filter((m) => m.introducedByPr).length;
+    lines.push(
+      `Attacked \`${report.target}\` and confirmed **${confirmed.length} issue${confirmed.length === 1 ? '' : 's'}**` +
+        (prIntroduced ? `, **${prIntroduced} introduced by this PR**.` : '.'),
+      '',
+    );
+    for (const m of ordered(confirmed)) lines.push(...findingBlock(m, true));
   }
 
-  const prIntroduced = mapped.filter((m) => m.introducedByPr).length;
-  lines.push(
-    `Attacked \`${report.target}\` and confirmed **${mapped.length} issue${mapped.length === 1 ? '' : 's'}**` +
-      (prIntroduced ? `, **${prIntroduced} introduced by this PR**.` : '.'),
-    '',
-  );
-
-  for (const m of ordered(mapped)) {
-    const f = m.finding;
-    const icon = SEVERITY_ICON[f.severity] ?? '•';
-    lines.push(`### ${icon} ${f.severity.toUpperCase()} — ${f.title}`);
-    lines.push(`- **Where:** ${describeLocation(m)}`);
-    if (f.url) lines.push(`- **Exploited:** \`${[f.method, f.url].filter(Boolean).join(' ')}\``);
-    if (f.rationale) lines.push(`- **Why it's real:** ${f.rationale}`);
-    lines.push('');
-    lines.push('<details><summary>Evidence</summary>', '', '```', truncate(f.evidence, 1500), '```', '</details>', '');
+  if (unverified.length > 0) {
+    lines.push(
+      '',
+      `### ⚠️ Could not be verified (${unverified.length})`,
+      '_Triage didn’t confirm these — the scan was cut short. They don’t block the merge; re-run to verify._',
+      '',
+    );
+    for (const m of unverified) lines.push(...findingBlock(m, false));
   }
 
   lines.push(footer(report));
   return lines.join('\n');
+}
+
+function findingBlock(m: MappedFinding<ConfirmedFinding>, verified: boolean): string[] {
+  const f = m.finding;
+  const icon = SEVERITY_ICON[f.severity] ?? '•';
+  const out = [`### ${icon} ${f.severity.toUpperCase()} — ${f.title}`, `- **Where:** ${describeLocation(m)}`];
+  if (f.url) out.push(`- **Exploited:** \`${[f.method, f.url].filter(Boolean).join(' ')}\``);
+  if (f.rationale) out.push(`- **${verified ? "Why it's real" : 'Note'}:** ${f.rationale}`);
+  out.push('', '<details><summary>Evidence</summary>', '', '```', truncate(f.evidence, 1500), '```', '</details>', '');
+  return out;
 }
 
 function footer(report: ScanReport): string {

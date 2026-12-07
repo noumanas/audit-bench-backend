@@ -32,6 +32,9 @@ export interface RunScanInput {
  * the queue/orchestrator and the finding→code mapper are separate layers that
  * sit around this one.
  */
+/** Most candidates triage will review per scan; the rest are kept as unverified. */
+const TRIAGE_CANDIDATE_CAP = 40;
+
 @Injectable()
 export class AttackAgentService {
   private readonly logger = new Logger(AttackAgentService.name);
@@ -137,7 +140,7 @@ export class AttackAgentService {
       }
     }
 
-    const { findings, usage: triageUsage } = await this.triage(provider, candidates, ctx);
+    const { findings, usage: triageUsage, incomplete } = await this.triage(provider, candidates, ctx);
     usage = addUsage(usage, triageUsage);
 
     return {
@@ -149,21 +152,43 @@ export class AttackAgentService {
       summary: summary || summariseFindings(findings),
       candidateCount: candidates.length,
       findings,
+      triageIncomplete: incomplete,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
     };
   }
 
-  /** Judge each candidate against its own evidence; keep only confirmed ones. */
+  /**
+   * Judge each candidate against its own evidence. Triage is itself bounded —
+   * it stops at the scan's time budget, a candidate cap, or the kill switch —
+   * so a scan with many findings can't keep spending after maxDurationMs. A
+   * candidate that is never actually triaged (deadline, cap, or an LLM error)
+   * is kept as an untriaged, "not verified" finding, never a confirmed exploit.
+   */
   private async triage(
     provider: ReturnType<LlmService['resolveProvider']>,
     candidates: ToolFinding[],
     ctx: AttackContext,
-  ): Promise<{ findings: ConfirmedFinding[]; usage: TokenUsage }> {
+  ): Promise<{ findings: ConfirmedFinding[]; usage: TokenUsage; incomplete: boolean }> {
     const findings: ConfirmedFinding[] = [];
     let usage: TokenUsage = ZERO_USAGE;
-    for (const candidate of candidates) {
-      if (await ctx.killSwitch.aborted()) break;
+    let incomplete = false;
+
+    const unreviewed = (candidate: ToolFinding, why: string) =>
+      findings.push({ ...candidate, triaged: false, rationale: why });
+
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      const outOfTime = ctx.budget.remaining.ms <= 0;
+      const aborted = await ctx.killSwitch.aborted();
+      if (aborted || outOfTime || i >= TRIAGE_CANDIDATE_CAP) {
+        // Everything from here on goes unreviewed rather than silently dropped.
+        incomplete = true;
+        const why = aborted ? 'scan stopped' : outOfTime ? 'scan time budget reached' : 'triage candidate limit reached';
+        ctx.emit({ level: 'info', message: `Triage stopped early (${why}); ${candidates.length - i} finding(s) left unverified` });
+        for (let j = i; j < candidates.length; j++) unreviewed(candidates[j], `Not verified — ${why}.`);
+        break;
+      }
       try {
         const { result, usage: triageUsage } = await this.llm.completeStructured(
           provider,
@@ -172,14 +197,15 @@ export class AttackAgentService {
         );
         usage = addUsage(usage, triageUsage);
         if (result.confirmed) {
-          findings.push({ ...candidate, severity: result.severity, rationale: result.rationale });
+          findings.push({ ...candidate, severity: result.severity, rationale: result.rationale, triaged: true });
         }
       } catch (err) {
-        // A triage failure shouldn't drop the finding silently: keep it at its reported severity.
+        // Don't confirm what we couldn't check: keep it as an untriaged finding.
+        incomplete = true;
         ctx.emit({ level: 'error', message: `Triage failed for "${candidate.title}": ${(err as Error).message}` });
-        findings.push({ ...candidate, rationale: 'Reported by the scanner; automated triage failed.' });
+        unreviewed(candidate, 'Not verified — automated triage failed.');
       }
     }
-    return { findings, usage };
+    return { findings, usage, incomplete };
   }
 }

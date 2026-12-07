@@ -36,6 +36,12 @@ export type Triage = z.infer<typeof triageSchema>;
 
 export interface ConfirmedFinding extends ToolFinding {
   rationale: string;
+  /**
+   * False when triage didn't actually run for this candidate (an LLM error, or
+   * the scan deadline/limit was hit). An untriaged finding is shown as "not
+   * verified" and never fails the merge gate on its own.
+   */
+  triaged?: boolean;
 }
 
 export interface ScanReport {
@@ -48,6 +54,8 @@ export interface ScanReport {
   summary: string;
   candidateCount: number;
   findings: ConfirmedFinding[];
+  /** True when triage couldn't cover every candidate (deadline, limit or errors). */
+  triageIncomplete: boolean;
   inputTokens: number;
   outputTokens: number;
 }

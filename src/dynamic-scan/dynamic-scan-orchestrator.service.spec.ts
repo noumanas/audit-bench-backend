@@ -25,6 +25,7 @@ const report: ScanReport = {
   summary: 'done',
   candidateCount: 3,
   findings: [finding],
+  triageIncomplete: false,
   inputTokens: 10,
   outputTokens: 5,
 };
