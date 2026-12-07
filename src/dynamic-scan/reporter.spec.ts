@@ -108,6 +108,12 @@ describe('buildScanComment', () => {
     expect(comment).not.toContain("Why it's real");
   });
 
+  it('explains a planner refusal instead of calling it a clean "no issues"', () => {
+    const comment = buildScanComment(report({ stoppedBecause: 'planner_declined', scannersRun: 0, findings: [] }), []);
+    expect(comment).toContain('declined to run any scanner');
+    expect(comment).not.toContain('no exploitable issues');
+  });
+
   it('notes when a scan did not finish', () => {
     const comment = buildScanComment(report({ stoppedBecause: 'killed', findings: [] }), []);
     expect(comment).toContain('killed');

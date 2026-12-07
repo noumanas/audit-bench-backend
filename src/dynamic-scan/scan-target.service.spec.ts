@@ -64,6 +64,21 @@ describe('ScanTargetService', () => {
     });
   });
 
+  it('accepts a pasted URL with nothing but the host, and keeps just the host', async () => {
+    const svc = new ScanTargetService(fakePrisma() as never, fakeResolver({}));
+    const view = await svc.requestVerification(actor, { hostname: ' https://Staging.AuditBenchAI.com/ ' });
+    expect(view.hostname).toBe('staging.auditbenchai.com');
+    expect(view.challenge.name).toBe(`${CHALLENGE_SUBDOMAIN}.staging.auditbenchai.com`);
+  });
+
+  it('refuses a pasted URL that carries a path, port or credentials, pointing to the host', async () => {
+    const svc = new ScanTargetService(fakePrisma() as never, fakeResolver({}));
+    for (const bad of ['https://x.io/admin', 'https://x.io:8443/', 'https://u:p@x.io/', 'https://x.io/?a=1']) {
+      await expect(svc.requestVerification(actor, { hostname: bad })).rejects.toThrow(/Enter just the hostname/);
+    }
+    await expect(svc.requestVerification(actor, { hostname: 'https://10.0.0.1/' })).rejects.toThrow(/raw IP/);
+  });
+
   it('rejects a raw IP or URL as the host', async () => {
     const svc = new ScanTargetService(fakePrisma() as never, fakeResolver({}));
     await expect(svc.requestVerification(actor, { hostname: '10.0.0.1' })).rejects.toThrow(BadRequestException);
