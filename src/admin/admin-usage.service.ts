@@ -291,7 +291,7 @@ export class AdminUsageService {
     if (!user) throw new NotFoundException('User not found');
 
     const since = startOfUtcDay(new Date(Date.now() - 29 * DAY_MS));
-    const [quota, audits30, scans30, auditTotals, scanTotals, recentAudits, recentScans, planRequests] =
+    const [quota, audits30, scans30, auditTotals, scanTotals, recentAudits, recentScans, planRequests, calendar] =
       await Promise.all([
         this.quota.getUsage(userId),
         this.prisma.audit.findMany({
@@ -360,6 +360,7 @@ export class AdminUsageService {
             requestedPlan: { select: { name: true } },
           },
         }),
+        this.yearCalendar(userId),
       ]);
 
     // Daily series, oldest first, one point per UTC calendar day. All UTC, so
@@ -387,6 +388,7 @@ export class AdminUsageService {
       user,
       quota,
       daily: days,
+      calendar,
       totals: {
         audits: auditTotals._count._all,
         scans: scanTotals._count._all,
@@ -430,6 +432,36 @@ export class AdminUsageService {
         take: 15,
       }),
     };
+  }
+
+  /**
+   * A GitHub-style contribution calendar: one entry per UTC day from the
+   * Sunday 52 weeks before this week's Sunday through today, so the grid has
+   * 53 full columns with the current week partly filled. Counted in SQL so a
+   * busy account's year of runs never loads into memory.
+   */
+  async yearCalendar(userId: string, now = new Date()) {
+    const today = startOfUtcDay(now);
+    const start = new Date(today.getTime() - (today.getUTCDay() + 52 * 7) * DAY_MS);
+    const rows = await this.prisma.$queryRaw<{ day: string; runs: bigint; ai: bigint }[]>`
+      SELECT day, SUM(runs) AS runs, SUM(ai) AS ai FROM (
+        SELECT to_char("createdAt", 'YYYY-MM-DD') AS day, COUNT(*) AS runs,
+               COUNT(*) FILTER (WHERE "aiInvoked" AND NOT "fromCache") AS ai
+        FROM "Audit" WHERE "userId" = ${userId} AND "createdAt" >= ${start}
+        GROUP BY 1
+        UNION ALL
+        SELECT to_char("createdAt", 'YYYY-MM-DD') AS day, COUNT(*) AS runs,
+               COUNT(*) FILTER (WHERE "aiInvoked") AS ai
+        FROM "ScanJob" WHERE "userId" = ${userId} AND "createdAt" >= ${start}
+        GROUP BY 1
+      ) t GROUP BY day`;
+    const byDay = new Map(rows.map((r) => [r.day, r]));
+    const length = Math.round((today.getTime() - start.getTime()) / DAY_MS) + 1;
+    return Array.from({ length }, (_, i) => {
+      const date = new Date(start.getTime() + i * DAY_MS).toISOString().slice(0, 10);
+      const row = byDay.get(date);
+      return { date, runs: Number(row?.runs ?? 0), aiRuns: Number(row?.ai ?? 0) };
+    });
   }
 
   /**
